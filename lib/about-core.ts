@@ -1,4 +1,4 @@
-import { cacheLife } from "next/cache";
+import { connection } from "next/server";
 
 export interface PublicSiteConfig {
   name: string;
@@ -7,33 +7,34 @@ export interface PublicSiteConfig {
   bioSummary: string;
   pfpUrl: string | null;
   resumeUrl: string | null;
-  source: "truth-source" | "fallback";
 }
 
-const FALLBACK_SITE_CONFIG: PublicSiteConfig = {
-  name: "Shibraj",
-  jobTitles: [],
-  statusMessage: "",
-  bioSummary: "",
-  pfpUrl: null,
-  resumeUrl: null,
-  source: "fallback",
-};
+export type ConfigFailureReason =
+  | "missing_truth_source"
+  | "invalid_truth_source"
+  | "unreachable"
+  | "invalid_response";
+
+export type PublicSiteConfigResult =
+  | { ok: true; config: PublicSiteConfig }
+  | { ok: false; reason: ConfigFailureReason };
 
 /**
  * Normalizes TRUTH_SOURCE into the verified public GET /api/v1/config URL.
  * Returns null when unset or not a valid http/https origin.
  */
-function resolveConfigEndpoint(rawTruthSource: string | undefined): string | null {
+function resolveConfigEndpoint(
+  rawTruthSource: string | undefined
+): { endpoint: string | null; reason?: "missing_truth_source" | "invalid_truth_source" } {
   const trimmed = rawTruthSource?.trim();
   if (!trimmed) {
-    return null;
+    return { endpoint: null, reason: "missing_truth_source" };
   }
 
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
+      return { endpoint: null, reason: "invalid_truth_source" };
     }
 
     const cleanPath = parsed.pathname.replace(/\/+$/, "");
@@ -45,9 +46,9 @@ function resolveConfigEndpoint(rawTruthSource: string | undefined): string | nul
       parsed.pathname = `${cleanPath}/api/v1/config`;
     }
 
-    return parsed.toString();
+    return { endpoint: parsed.toString() };
   } catch {
-    return null;
+    return { endpoint: null, reason: "invalid_truth_source" };
   }
 }
 
@@ -69,21 +70,37 @@ function asStringArray(value: unknown): string[] {
     .filter((item) => item.length > 0);
 }
 
-async function fetchCachedSiteConfig(endpoint: string): Promise<PublicSiteConfig> {
-  "use cache";
-  cacheLife("minutes");
+/**
+ * Reads global portfolio metadata from TRUTH_SOURCE (about-core GET /api/v1/config).
+ * Fails closed without personal copy fallbacks if TRUTH_SOURCE is missing or unreachable.
+ */
+export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
+  if (typeof window !== "undefined") {
+    throw new Error("getPublicSiteConfig must only run on the server");
+  }
+
+  await connection();
+
+  const resolved = resolveConfigEndpoint(process.env.TRUTH_SOURCE);
+  if (!resolved.endpoint) {
+    return {
+      ok: false,
+      reason: resolved.reason ?? "missing_truth_source",
+    };
+  }
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(resolved.endpoint, {
       method: "GET",
       headers: {
         Accept: "application/json",
       },
+      cache: "no-store",
       signal: AbortSignal.timeout(3500),
     });
 
     if (!response.ok) {
-      return FALLBACK_SITE_CONFIG;
+      return { ok: false, reason: "unreachable" };
     }
 
     const payload: unknown = await response.json();
@@ -96,39 +113,27 @@ async function fetchCachedSiteConfig(endpoint: string): Promise<PublicSiteConfig
       typeof payload.data !== "object" ||
       payload.data === null
     ) {
-      return FALLBACK_SITE_CONFIG;
+      return { ok: false, reason: "invalid_response" };
     }
 
     const data = payload.data as Record<string, unknown>;
-    const name = asNonEmptyString(data.name) ?? FALLBACK_SITE_CONFIG.name;
+    const name = asNonEmptyString(data.name);
+    if (!name) {
+      return { ok: false, reason: "invalid_response" };
+    }
 
     return {
-      name,
-      jobTitles: asStringArray(data.jobTitles),
-      statusMessage: asNonEmptyString(data.statusMessage) ?? "",
-      bioSummary: asNonEmptyString(data.bioSummary) ?? "",
-      pfpUrl: asNonEmptyString(data.pfpUrl),
-      resumeUrl: asNonEmptyString(data.resumeUrl),
-      source: "truth-source",
+      ok: true,
+      config: {
+        name,
+        jobTitles: asStringArray(data.jobTitles),
+        statusMessage: asNonEmptyString(data.statusMessage) ?? "",
+        bioSummary: asNonEmptyString(data.bioSummary) ?? "",
+        pfpUrl: asNonEmptyString(data.pfpUrl),
+        resumeUrl: asNonEmptyString(data.resumeUrl),
+      },
     };
   } catch {
-    return FALLBACK_SITE_CONFIG;
+    return { ok: false, reason: "unreachable" };
   }
-}
-
-/**
- * Reads global portfolio metadata from TRUTH_SOURCE (about-core GET /api/v1/config)
- * with an automatic safe fallback when unreachable or unconfigured.
- */
-export async function getPublicSiteConfig(): Promise<PublicSiteConfig> {
-  if (typeof window !== "undefined") {
-    throw new Error("getPublicSiteConfig must only run on the server");
-  }
-
-  const endpoint = resolveConfigEndpoint(process.env.TRUTH_SOURCE);
-  if (!endpoint) {
-    return FALLBACK_SITE_CONFIG;
-  }
-
-  return fetchCachedSiteConfig(endpoint);
 }

@@ -10,17 +10,16 @@ const BAYER_4X4 = [
   [15, 7, 13, 5],
 ];
 
-// Sampled dot palette from .agents/refference/current-portfolio-reff.png
-const DOT_PALETTE = [
-  "rgba(53, 44, 58, 0.72)",
-  "rgba(71, 59, 79, 0.78)",
-  "rgba(124, 116, 120, 0.65)",
-  "rgba(218, 218, 218, 0.58)",
-];
+const DOT_TOKEN_NAMES = [
+  "--dither-dot-1",
+  "--dither-dot-2",
+  "--dither-dot-3",
+  "--dither-dot-4",
+] as const;
 
 /**
  * Renders a crisp static ordered Bayer dither dot field on mount/resize
- * with zero per-frame loop overhead.
+ * using colors resolved from app/globals.css CSS variables.
  */
 export function DitherBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -36,6 +35,16 @@ export function DitherBackdrop() {
       return;
     }
 
+    const rootStyles = getComputedStyle(document.documentElement);
+    const bgCanvas = rootStyles.getPropertyValue("--bg-canvas").trim();
+    const dotPalette = DOT_TOKEN_NAMES.map((name) =>
+      rootStyles.getPropertyValue(name).trim()
+    ).filter((value) => value.length > 0);
+
+    if (!bgCanvas || dotPalette.length === 0) {
+      return;
+    }
+
     const renderDither = () => {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
@@ -48,7 +57,7 @@ export function DitherBackdrop() {
         canvas.height = height;
       }
 
-      ctx.fillStyle = "#090506";
+      ctx.fillStyle = bgCanvas;
       ctx.fillRect(0, 0, width, height);
 
       const step = 3;
@@ -73,10 +82,10 @@ export function DitherBackdrop() {
 
           if (field > 0.64 && field - 0.58 > threshold * 0.42) {
             const intensity = Math.min(
-              DOT_PALETTE.length - 1,
-              Math.floor(((field - 0.64) / 0.5) * DOT_PALETTE.length)
+              dotPalette.length - 1,
+              Math.floor(((field - 0.64) / 0.5) * dotPalette.length)
             );
-            ctx.fillStyle = DOT_PALETTE[intensity];
+            ctx.fillStyle = dotPalette[intensity];
             ctx.fillRect(gx * step, gy * step, dotSize, dotSize);
           }
         }

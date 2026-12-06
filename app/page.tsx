@@ -1,8 +1,31 @@
+import { Suspense } from "react";
 import { getPublicSiteConfig } from "@/lib/about-core";
+import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
 
-export default async function Home() {
-  const siteConfig = await getPublicSiteConfig();
+async function PortfolioEntry() {
+  const result = await getPublicSiteConfig();
 
-  return <HeroRevealStage siteConfig={siteConfig} />;
+  if (!result.ok) {
+    return <ConfigErrorScreen reason={result.reason} />;
+  }
+
+  return <HeroRevealStage siteConfig={result.config} />;
+}
+
+function EntryShellFallback() {
+  return (
+    <main
+      aria-busy="true"
+      className="flex min-h-dvh w-full items-center justify-center bg-[var(--bg-canvas)]"
+    />
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense fallback={<EntryShellFallback />}>
+      <PortfolioEntry />
+    </Suspense>
+  );
 }

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { Silkscreen, Space_Grotesk } from "next/font/google";
+import { Pixelify_Sans, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 
-const silkscreen = Silkscreen({
-  weight: ["400", "700"],
+const pixelifySans = Pixelify_Sans({
+  weight: ["400", "500", "600"],
   subsets: ["latin"],
   variable: "--font-pixel",
   display: "swap",
@@ -25,9 +25,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${silkscreen.variable} ${spaceGrotesk.variable} h-full antialiased`}
+      className={`${pixelifySans.variable} ${spaceGrotesk.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#090506] font-sans text-[#FBF7F8] selection:bg-[#F33598] selection:text-[#090506]">
+      <body className="min-h-full bg-[var(--bg-canvas)] font-sans text-[var(--ink-primary)]">
         {children}
       </body>
     </html>
