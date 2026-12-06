@@ -1,26 +1,94 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Sampled from .agents/refference/current-portfolio-reff.png */
+  --bg-canvas: #090506;
+  --bg-surface: #030303;
+  --border-hairline: #1f191d;
+  --ink-primary: #fbf7f8;
+  --ink-secondary: #e3e1e2;
+  --ink-muted: #a39b9f;
+  --accent-pink: #f33598;
+
+  /* Typography & Golden Ratio (phi = 1.618) */
+  --phi: 1.618;
+  --title-size: clamp(2.125rem, 3.6vw, 3.75rem);
+  --prompt-size: calc(var(--title-size) / var(--phi));
+  --hero-gap: calc(var(--prompt-size) / var(--phi));
+
+  /* Motion */
+  --ease-mechanical: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--ink-primary);
+  --font-sans: var(--font-sans);
+  --font-pixel: var(--font-pixel);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  overflow-x: clip;
+}
+
+/* Crisp static dot-matrix fallback before Bayer canvas renders */
+.dither-stage {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(
+    rgba(218, 218, 218, 0.14) 1px,
+    transparent 1px
+  );
+  background-size: 6px 6px;
+}
+
+/* Signature hard-edge hot-pink offset shadow (0px blur) */
+.pink-offset-frame {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 12px 12px 0 0 var(--accent-pink);
+}
+
+@media (min-width: 768px) {
+  .pink-offset-frame {
+    box-shadow: 18px 18px 0 0 var(--accent-pink);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Hero initial state before Anime.js reveal runs */
+[data-hero-frame] {
+  clip-path: inset(47% 8% 47% 8%);
+  transform: scale(0.97);
+  opacity: 0.01;
+}
+
+[data-hero-card] {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+[data-hero-frame][data-revealed="true"] {
+  clip-path: inset(0% 0% 0% 0%);
+  transform: none;
+  opacity: 1;
+}
+
+[data-hero-card][data-revealed="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hero-frame] {
+    clip-path: inset(0% 0% 0% 0%) !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  [data-hero-card] {
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
