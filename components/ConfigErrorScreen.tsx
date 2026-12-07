@@ -22,11 +22,11 @@ const REASON_MESSAGES: Record<ConfigFailureReason, string> = {
  */
 export function ConfigErrorScreen({ reason }: ConfigErrorScreenProps) {
   return (
-    <main className="relative flex min-h-dvh w-full items-center justify-center bg-[var(--bg-canvas)] px-[var(--stage-pad-x)] py-[var(--stage-pad-y)]">
+    <main className="relative flex min-h-dvh w-full items-center justify-center bg-[var(--bg-canvas)] p-[var(--stage-inset)]">
       <section
         role="alert"
         aria-label="Configuration unavailable"
-        className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-pad-y))] w-full max-w-[var(--stage-max-width)] items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
+        className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-inset))] w-full items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
       >
         <DitherBackdrop />
 

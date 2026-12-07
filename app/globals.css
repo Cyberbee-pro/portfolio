@@ -9,6 +9,7 @@
   --ink-secondary: #e3e1e2;
   --ink-muted: #a39b9f;
   --accent-pink: #f33598;
+  --tab-away-red: #ef233c;
 
   /* Ordered Bayer dither palette (sampled from reference PNG) */
   --dither-dot-1: rgba(53, 44, 58, 0.72);
@@ -21,24 +22,25 @@
   --crt-key-light: #fff6fa;
   --crt-fill-light: #c8b8c2;
   --crt-ambient-light: #2b2328;
+  --crt-model-extent: 2.1;
+  --crt-camera-z: 4.9;
 
-  /* Radii & hard-edge offset shadow (0px blur) */
+  /* Radii & compact hard-edge offset shadow (0px blur) */
   --radius-sharp: 0px;
   --shadow-offset-x: 12px;
   --shadow-offset-y: 12px;
 
-  /* Spacing & layout tokens */
-  --stage-max-width: 1360px;
-  --stage-pad-x: 1.25rem;
-  --stage-pad-y: 2rem;
+  /* Uniform 4-side outer stage inset & compact inner layout tokens */
+  --stage-inset: 1.25rem;
   --frame-pad: 1.5rem;
   --card-pad-x: 1.5rem;
   --card-pad-y: 1.5rem;
-  --split-gap: 2.5rem;
+  --split-gap: 1.5rem;
   --crt-min-height-mobile: 20rem;
   --crt-min-height-desktop: 30rem;
+  --crt-desktop-width: 27rem;
 
-  /* Typography & Golden Ratio (phi = 1.618) */
+  /* Compact Typography & Golden Ratio (phi = 1.618) */
   --phi: 1.618;
   --title-size: clamp(2.25rem, 4vw, 3.75rem);
   --prompt-size: calc(var(--title-size) / (var(--phi) * var(--phi)));
@@ -62,17 +64,17 @@
 
 @media (min-width: 640px) {
   :root {
-    --stage-pad-x: 2.5rem;
+    --stage-inset: 2rem;
     --frame-pad: 2.5rem;
     --card-pad-x: 2.25rem;
     --card-pad-y: 2rem;
+    --split-gap: 2.5rem;
   }
 }
 
 @media (min-width: 768px) {
   :root {
-    --stage-pad-x: 4rem;
-    --stage-pad-y: 3rem;
+    --stage-inset: 3rem;
     --frame-pad: 3.5rem;
     --shadow-offset-x: 18px;
     --shadow-offset-y: 18px;
@@ -121,6 +123,12 @@ body {
   .welcome-split {
     grid-template-columns: 1fr 1.618fr;
     gap: calc(var(--split-gap) * var(--phi));
+  }
+
+  .crt-slot {
+    justify-self: end;
+    width: 100%;
+    max-width: var(--crt-desktop-width);
   }
 }
 

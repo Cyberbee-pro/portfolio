@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Pixelify_Sans, Space_Grotesk } from "next/font/google";
+import { TabPresenceHead } from "@/components/TabPresenceHead";
 import "./globals.css";
 
 const pixelifySans = Pixelify_Sans({
@@ -17,8 +18,11 @@ const spaceGrotesk = Space_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "Shibraj — Portfolio",
-  description: "Retro-cyberpunk engineering portfolio of Shibraj.",
+  title: "+hello there",
+  description: "Retro-cyberpunk engineering portfolio.",
+  icons: {
+    icon: "/assets/icon/Kurosaka.jpg",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -28,6 +32,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${pixelifySans.variable} ${spaceGrotesk.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-[var(--bg-canvas)] font-sans text-[var(--ink-primary)]">
+        <TabPresenceHead />
         {children}
       </body>
     </html>

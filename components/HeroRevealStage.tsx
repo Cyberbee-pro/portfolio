@@ -216,12 +216,12 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
 
       <section
         aria-label="Portfolio introduction"
-        className="relative flex min-h-dvh w-full items-center justify-center px-[var(--stage-pad-x)] py-[var(--stage-pad-y)]"
+        className="relative flex min-h-dvh w-full items-center justify-center p-[var(--stage-inset)]"
       >
         <div
           ref={frameRef}
           data-hero-frame
-          className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-pad-y))] w-full max-w-[var(--stage-max-width)] items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
+          className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-inset))] w-full items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
         >
           <DitherBackdrop />
 
@@ -255,7 +255,7 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
               </p>
             </div>
 
-            <div ref={crtWrapperRef} className="w-full">
+            <div ref={crtWrapperRef} className="crt-slot w-full">
               <CrtMonitorStage
                 onProgress={handleProgress}
                 onReady={handleReady}

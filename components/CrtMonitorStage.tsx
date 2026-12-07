@@ -17,6 +17,15 @@ function readCssColor(styles: CSSStyleDeclaration, token: string): THREE.Color {
   return new THREE.Color(value || undefined);
 }
 
+function readCssNumber(
+  styles: CSSStyleDeclaration,
+  token: string,
+  fallback: number
+): number {
+  const parsed = Number.parseFloat(styles.getPropertyValue(token).trim());
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 function disposeObjectResources(root: THREE.Object3D): void {
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) {
@@ -102,16 +111,18 @@ export function CrtMonitorStage({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.08, 4.9);
-    camera.lookAt(0, 0, 0);
-
     const styles = getComputedStyle(document.documentElement);
     const keyColor = readCssColor(styles, "--crt-key-light");
     const fillColor = readCssColor(styles, "--crt-fill-light");
     const ambientColor = readCssColor(styles, "--crt-ambient-light");
     const pinkRimColor = readCssColor(styles, "--accent-pink");
+    const targetExtent = readCssNumber(styles, "--crt-model-extent", 2.3);
+    const cameraZ = readCssNumber(styles, "--crt-camera-z", 5.05);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+    camera.position.set(0, 0.0, cameraZ);
+    camera.lookAt(0, 0, 0);
 
     const ambientLight = new THREE.AmbientLight(ambientColor, 0.95);
     const hemiLight = new THREE.HemisphereLight(keyColor, ambientColor, 0.75);
@@ -138,7 +149,11 @@ export function CrtMonitorStage({
       if (width === 0 || height === 0) {
         return;
       }
-      camera.aspect = width / height;
+      const aspect = width / height;
+      camera.aspect = aspect;
+      // Scale distance in narrow portrait viewports so horizontal FOV never clips the CRT
+      camera.position.z =
+        aspect < 0.85 ? cameraZ / Math.max(aspect, 0.65) : cameraZ;
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     };
@@ -270,7 +285,6 @@ export function CrtMonitorStage({
         box.getCenter(center);
 
         const maxDim = Math.max(size.x, size.y, size.z) || 1;
-        const targetExtent = 2.1;
         const scale = targetExtent / maxDim;
 
         loadedRoot.scale.setScalar(scale);
