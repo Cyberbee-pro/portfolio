@@ -1,26 +1,290 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Palette sampled from .agents/refference/current-portfolio-reff.png */
+  --bg-canvas: #090506;
+  --bg-surface: #030303;
+  --border-hairline: #1f191d;
+  --ink-primary: #fbf7f8;
+  --ink-secondary: #e3e1e2;
+  --ink-muted: #a39b9f;
+  --accent-pink: #f33598;
+  --tab-away-red: #ef233c;
+
+  /* Ordered Bayer dither palette (sampled from reference PNG) */
+  --dither-dot-1: rgba(53, 44, 58, 0.72);
+  --dither-dot-2: rgba(71, 59, 79, 0.78);
+  --dither-dot-3: rgba(124, 116, 120, 0.65);
+  --dither-dot-4: rgba(218, 218, 218, 0.58);
+  --dither-fallback-dot: rgba(218, 218, 218, 0.14);
+
+  /* Three.js CRT lighting & scroll camera tokens */
+  --crt-key-light: #fff6fa;
+  --crt-fill-light: #c8b8c2;
+  --crt-ambient-light: #2b2328;
+  --crt-model-extent: 2.1;
+  --crt-camera-z: 4.9;
+  --crt-screen-center-y: 0.14;
+  --crt-dolly-end-z: 1.55;
+  --crt-hover-radius-factor: 0.55;
+  --crt-hover-max-tilt: 0.08;
+
+  /* Scroll runway */
+  --scroll-runway-height: 280dvh;
+
+  /* Radii & compact hard-edge offset shadow (0px blur) */
+  --radius-sharp: 0px;
+  --shadow-offset-x: 12px;
+  --shadow-offset-y: 12px;
+
+  /* Uniform 4-side outer stage inset & compact inner layout tokens */
+  --stage-inset: 1.25rem;
+  --frame-pad: 1.5rem;
+  --card-pad-x: 1.5rem;
+  --card-pad-y: 1.5rem;
+  --split-gap: 1.5rem;
+  --crt-min-height-mobile: 20rem;
+  --crt-min-height-desktop: 30rem;
+  --crt-desktop-width: 27rem;
+
+  /* Compact Typography & Golden Ratio (phi = 1.618) */
+  --phi: 1.618;
+  --title-size: clamp(2.25rem, 4vw, 3.75rem);
+  --prompt-size: calc(var(--title-size) / (var(--phi) * var(--phi)));
+  --prompt-gap: calc(var(--shadow-offset-y) + (var(--title-size) / var(--phi)));
+
+  /* Loader runner tokens */
+  --loader-size: clamp(2rem, 3.2vw, 3rem);
+  --loader-gap: 0.75rem;
+  --loader-track-w: 9rem;
+  --loader-track-h: 2px;
+
+  /* Fail-closed error screen tokens */
+  --error-label-size: 0.875rem;
+  --error-title-size: clamp(1.75rem, 2.8vw, 2.5rem);
+  --error-body-size: 1rem;
+  --error-gap: 0.875rem;
+
+  /* Motion */
+  --ease-mechanical: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
+@media (min-width: 640px) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --stage-inset: 2rem;
+    --frame-pad: 2.5rem;
+    --card-pad-x: 2.25rem;
+    --card-pad-y: 2rem;
+    --split-gap: 2.5rem;
   }
 }
 
+@media (min-width: 768px) {
+  :root {
+    --stage-inset: 3rem;
+    --frame-pad: 3.5rem;
+    --shadow-offset-x: 18px;
+    --shadow-offset-y: 18px;
+  }
+}
+
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--ink-primary);
+  --font-sans: var(--font-sans);
+  --font-pixel: var(--font-pixel);
+}
+
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  overflow-x: clip;
+}
+
+::selection {
+  background-color: var(--accent-pink);
+  color: var(--bg-canvas);
+}
+
+/* Crisp static dot-matrix fallback before Bayer canvas renders */
+.dither-stage {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(
+    var(--dither-fallback-dot) 1px,
+    transparent 1px
+  );
+  background-size: 6px 6px;
+}
+
+/* Welcome stage golden-ratio split (1 : 1.618 on desktop, stacked on mobile) */
+.welcome-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--split-gap);
+  align-items: center;
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .welcome-split {
+    grid-template-columns: 1fr 1.618fr;
+    gap: calc(var(--split-gap) * var(--phi));
+  }
+
+  .crt-slot {
+    justify-self: end;
+    width: 100%;
+    max-width: var(--crt-desktop-width);
+  }
+}
+
+/* Layered pink-then-black card system (0px radius, 0px blur) */
+.hero-card-stack {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.hero-card-pink {
+  position: absolute;
+  top: var(--shadow-offset-y);
+  left: var(--shadow-offset-x);
+  width: 100%;
+  height: 100%;
+  background-color: var(--accent-pink);
+  border-radius: var(--radius-sharp);
+  transform-origin: left center;
+}
+
+.hero-card-black {
+  position: relative;
+  z-index: 1;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sharp);
+  padding: var(--card-pad-y) var(--card-pad-x);
+  transform-origin: left center;
+}
+
+/* Centered 0% -> 100% loader runner */
+.loader-runner {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--loader-gap);
+  pointer-events: none;
+  transform-origin: center center;
+}
+
+.loader-track {
+  width: var(--loader-track-w);
+  height: var(--loader-track-h);
+  background-color: var(--border-hairline);
+  overflow: hidden;
+}
+
+.loader-fill {
+  width: 100%;
+  height: 100%;
+  background-color: var(--accent-pink);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+/* Phase 3 sticky scroll runway & blank CRT viewport shell */
+.hero-scroll-runway {
+  position: relative;
+  width: 100%;
+  height: var(--scroll-runway-height);
+  background-color: var(--bg-canvas);
+}
+
+.hero-sticky-viewport {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  width: 100%;
+  overflow: clip;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--stage-inset);
+}
+
+.crt-stage-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+}
+
+.crt-screen-shell {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background-color: var(--bg-surface);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* GPU-composited initial states before Anime.js reveal runs (no clip-path over canvas) */
+[data-hero-frame] {
+  transform: scale(0.18);
+  transform-origin: center center;
+  opacity: 0.01;
+}
+
+[data-hero-pink-layer] {
+  transform: scaleX(0);
+  opacity: 0.01;
+}
+
+[data-hero-black-layer] {
+  transform: scaleX(0) scaleY(0.9);
+  opacity: 0.01;
+}
+
+[data-hero-prompt] {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+[data-crt-stage] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+[data-hero-frame][data-revealed="true"],
+[data-hero-pink-layer][data-revealed="true"],
+[data-hero-black-layer][data-revealed="true"],
+[data-hero-prompt][data-revealed="true"],
+[data-crt-stage][data-revealed="true"] {
+  transform: none;
+  opacity: 1;
+}
+
+[data-loader-runner][data-done="true"] {
+  opacity: 0;
+  transform: scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hero-frame],
+  [data-hero-pink-layer],
+  [data-hero-black-layer],
+  [data-hero-prompt],
+  [data-crt-stage] {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  [data-loader-runner] {
+    display: none !important;
+  }
 }
