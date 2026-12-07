@@ -29,6 +29,12 @@
   --crt-hover-radius-factor: 0.55;
   --crt-hover-max-tilt: 0.08;
 
+  /* GlyphSwell CRT interior backdrop tokens */
+  --glyph-bg: #07090a;
+  --glyph-ink: #9c9297;
+  --glyph-crest: var(--accent-pink);
+  --glyph-cell: 15;
+
   /* Scroll runway */
   --scroll-runway-height: 280dvh;
 
@@ -228,7 +234,7 @@ body {
   position: absolute;
   inset: 0;
   z-index: 15;
-  background-color: var(--bg-surface);
+  background-color: var(--glyph-bg);
   opacity: 0;
   pointer-events: none;
 }

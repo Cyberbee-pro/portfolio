@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { PublicSiteConfig } from "@/lib/about-core";
 import { DitherBackdrop } from "@/components/DitherBackdrop";
 import { CrtMonitorStage } from "@/components/CrtMonitorStage";
+import { GlyphSwell } from "@/components/ui/glyph-swell";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -142,6 +143,53 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
     timelineRef.current = tl;
   }, []);
 
+  useLayoutEffect(() => {
+    if ("scrollRestoration" in window.history) {
+      window.history.scrollRestoration = "manual";
+    }
+
+    let userScrolled = false;
+    const markUserScrolled = () => {
+      userScrolled = true;
+    };
+
+    const forceTop = () => {
+      scrollProgressRef.current = 0;
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      window.dispatchEvent(new Event("scroll"));
+    };
+
+    scrollProgressRef.current = 0;
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted || !userScrolled) {
+        userScrolled = false;
+        forceTop();
+      }
+    };
+
+    const handleLoad = () => {
+      if (!userScrolled && window.scrollY > 0) {
+        forceTop();
+      }
+    };
+
+    window.addEventListener("wheel", markUserScrolled, { passive: true, once: true });
+    window.addEventListener("touchmove", markUserScrolled, { passive: true, once: true });
+    window.addEventListener("keydown", markUserScrolled, { passive: true, once: true });
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("load", handleLoad);
+
+    return () => {
+      window.removeEventListener("wheel", markUserScrolled);
+      window.removeEventListener("touchmove", markUserScrolled);
+      window.removeEventListener("keydown", markUserScrolled);
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("load", handleLoad);
+    };
+  }, []);
+
   useEffect(() => {
     let rafId: number | null = null;
     let displayValue = 0;
@@ -232,7 +280,7 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
         ? Math.min(1, Math.max(0, (p - 0.5) / 0.35))
         : Math.min(1, Math.max(0, (p - 0.78) / 0.22));
       screenShellEl.style.opacity = String(shellT);
-      screenShellEl.style.pointerEvents = shellT >= 0.9 ? "auto" : "none";
+      screenShellEl.style.pointerEvents = p >= 0.85 ? "auto" : "none";
 
       scrollRenderCbRef.current?.();
     };
@@ -415,7 +463,9 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
             data-crt-screen-shell
             aria-label="CRT viewport"
             className="crt-screen-shell"
-          />
+          >
+            <GlyphSwell className="h-full w-full" />
+          </div>
         </section>
       </div>
     </main>
