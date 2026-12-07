@@ -11,26 +11,36 @@ interface HeroRevealStageProps {
 }
 
 /**
- * Orchestrates the centered 0% -> 100% asset/shader loader runner,
- * GPU-composited center scale expansion into the dithered hero stage,
- * pink-then-black left-to-right card wipe, external golden-ratio prompt,
- * and Three.js CRT monitor stage.
+ * Orchestrates the 0% -> 100% loader expansion, golden-ratio welcome split,
+ * sticky scroll runway (0 -> 1) with hero copy exit, square-on CRT camera pan/dolly,
+ * and seamless crossfade into the blank CRT viewport shell.
  */
 export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
   const runnerRef = useRef<HTMLDivElement | null>(null);
   const runnerTextRef = useRef<HTMLSpanElement | null>(null);
   const runnerFillRef = useRef<HTMLDivElement | null>(null);
 
+  const runwayRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const copyGroupRef = useRef<HTMLDivElement | null>(null);
   const pinkLayerRef = useRef<HTMLDivElement | null>(null);
   const blackLayerRef = useRef<HTMLDivElement | null>(null);
   const promptRef = useRef<HTMLParagraphElement | null>(null);
+  const crtSlotRef = useRef<HTMLDivElement | null>(null);
   const crtWrapperRef = useRef<HTMLDivElement | null>(null);
+  const screenShellRef = useRef<HTMLDivElement | null>(null);
 
   const targetProgressRef = useRef(0);
   const isCompiledRef = useRef(false);
   const hasExpandedRef = useRef(false);
   const timelineRef = useRef<Timeline | null>(null);
+
+  const scrollProgressRef = useRef(0);
+  const scrollRenderCbRef = useRef<(() => void) | null>(null);
+
+  const registerScrollRenderer = useCallback((fn: (() => void) | null) => {
+    scrollRenderCbRef.current = fn;
+  }, []);
 
   const runHeroExpansion = useCallback(() => {
     if (hasExpandedRef.current) {
@@ -182,6 +192,131 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
     };
   }, [runHeroExpansion]);
 
+  // Phase 3: Passive scroll listener + damped rAF scroll interpolation
+  useEffect(() => {
+    const runwayEl = runwayRef.current;
+    const copyGroupEl = copyGroupRef.current;
+    const screenShellEl = screenShellRef.current;
+    const frameEl = frameRef.current;
+    if (!runwayEl || !copyGroupEl || !screenShellEl || !frameEl) {
+      return;
+    }
+
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+
+    let targetScroll = 0;
+    let smoothedScroll = 0;
+    let scrollRafId: number | null = null;
+    let isRunwayInView = true;
+
+    const computeScrollProgress = () => {
+      const rect = runwayEl.getBoundingClientRect();
+      const maxScroll = Math.max(1, runwayEl.offsetHeight - window.innerHeight);
+      return Math.min(1, Math.max(0, -rect.top / maxScroll));
+    };
+
+    const applyScrollProgress = (p: number) => {
+      scrollProgressRef.current = p;
+
+      const exitT = Math.min(1, Math.max(0, p / 0.45));
+      const easedExit = 1 - Math.pow(1 - exitT, 3);
+      copyGroupEl.style.opacity = String(1 - easedExit);
+      copyGroupEl.style.transform = reducedMotion
+        ? "none"
+        : `translate3d(${(-easedExit * 48).toFixed(2)}px, ${(-easedExit * 18).toFixed(2)}px, 0)`;
+      copyGroupEl.style.pointerEvents = exitT > 0.8 ? "none" : "";
+
+      const shellT = reducedMotion
+        ? Math.min(1, Math.max(0, (p - 0.5) / 0.35))
+        : Math.min(1, Math.max(0, (p - 0.78) / 0.22));
+      screenShellEl.style.opacity = String(shellT);
+      screenShellEl.style.pointerEvents = shellT >= 0.9 ? "auto" : "none";
+
+      scrollRenderCbRef.current?.();
+    };
+
+    const stopScrollLoop = () => {
+      if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
+      }
+    };
+
+    const tickScroll = () => {
+      if (document.hidden || !isRunwayInView) {
+        scrollRafId = null;
+        return;
+      }
+
+      const diff = targetScroll - smoothedScroll;
+      if (reducedMotion || Math.abs(diff) < 0.0004) {
+        smoothedScroll = targetScroll;
+        applyScrollProgress(smoothedScroll);
+        scrollRafId = null;
+        return;
+      }
+
+      smoothedScroll += diff * 0.14;
+      applyScrollProgress(smoothedScroll);
+      scrollRafId = window.requestAnimationFrame(tickScroll);
+    };
+
+    const syncScrollTarget = () => {
+      targetScroll = computeScrollProgress();
+      if (reducedMotion) {
+        smoothedScroll = targetScroll;
+        applyScrollProgress(smoothedScroll);
+        return;
+      }
+      if (!document.hidden && isRunwayInView && scrollRafId === null) {
+        scrollRafId = window.requestAnimationFrame(tickScroll);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopScrollLoop();
+      } else {
+        syncScrollTarget();
+      }
+    };
+
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        isRunwayInView = entries.some((entry) => entry.isIntersecting);
+        if (!isRunwayInView) {
+          stopScrollLoop();
+        } else {
+          syncScrollTarget();
+        }
+      },
+      { threshold: 0.01 }
+    );
+    intersectionObserver.observe(runwayEl);
+
+    const resizeObserver = new ResizeObserver(() => {
+      syncScrollTarget();
+    });
+    resizeObserver.observe(runwayEl);
+
+    targetScroll = computeScrollProgress();
+    smoothedScroll = targetScroll;
+    applyScrollProgress(smoothedScroll);
+
+    window.addEventListener("scroll", syncScrollTarget, { passive: true });
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      stopScrollLoop();
+      window.removeEventListener("scroll", syncScrollTarget);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      intersectionObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, []);
+
   const handleProgress = useCallback((percent: number) => {
     if (percent > targetProgressRef.current) {
       targetProgressRef.current = percent;
@@ -194,7 +329,7 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
   }, []);
 
   return (
-    <main className="relative min-h-dvh w-full bg-[var(--bg-canvas)]">
+    <main className="relative w-full bg-[var(--bg-canvas)]">
       <div
         ref={runnerRef}
         data-loader-runner
@@ -214,57 +349,75 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
         </div>
       </div>
 
-      <section
-        aria-label="Portfolio introduction"
-        className="relative flex min-h-dvh w-full items-center justify-center p-[var(--stage-inset)]"
-      >
-        <div
-          ref={frameRef}
-          data-hero-frame
-          className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-inset))] w-full items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
+      <div ref={runwayRef} className="hero-scroll-runway">
+        <section
+          aria-label="Portfolio introduction"
+          className="hero-sticky-viewport"
         >
-          <DitherBackdrop />
+          <div
+            ref={frameRef}
+            data-hero-frame
+            className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-inset))] w-full items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
+          >
+            <DitherBackdrop />
 
-          <div className="welcome-split relative z-10">
-            <div className="flex flex-col items-start">
-              <div className="hero-card-stack">
-                <div
-                  ref={pinkLayerRef}
-                  data-hero-pink-layer
-                  aria-hidden="true"
-                  className="hero-card-pink"
-                />
-                <div
-                  ref={blackLayerRef}
-                  data-hero-black-layer
-                  className="hero-card-black"
-                >
-                  <h1 className="font-pixel text-[length:var(--title-size)] font-medium leading-[1.1] tracking-[-0.02em] text-[var(--ink-primary)]">
-                    <span className="block">Hi</span>
-                    <span className="block">I&apos;m {siteConfig.name}</span>
-                  </h1>
+            <div className="welcome-split relative z-10">
+              <div ref={copyGroupRef} className="flex flex-col items-start">
+                <div className="hero-card-stack">
+                  <div
+                    ref={pinkLayerRef}
+                    data-hero-pink-layer
+                    aria-hidden="true"
+                    className="hero-card-pink"
+                  />
+                  <div
+                    ref={blackLayerRef}
+                    data-hero-black-layer
+                    className="hero-card-black"
+                  >
+                    <h1 className="font-pixel text-[length:var(--title-size)] font-medium leading-[1.1] tracking-[-0.02em] text-[var(--ink-primary)]">
+                      <span className="block">Hi</span>
+                      <span className="block">I&apos;m {siteConfig.name}</span>
+                    </h1>
+                  </div>
                 </div>
+
+                <p
+                  ref={promptRef}
+                  data-hero-prompt
+                  className="mt-[var(--prompt-gap)] text-[length:var(--prompt-size)] font-normal leading-[1.25] tracking-[0.02em] text-[var(--ink-muted)]"
+                >
+                  scroll to continue
+                </p>
               </div>
 
-              <p
-                ref={promptRef}
-                data-hero-prompt
-                className="mt-[var(--prompt-gap)] text-[length:var(--prompt-size)] font-normal leading-[1.25] tracking-[0.02em] text-[var(--ink-muted)]"
-              >
-                scroll to continue
-              </p>
+              <div
+                ref={crtSlotRef}
+                aria-hidden="true"
+                className="crt-slot min-h-[var(--crt-min-height-mobile)] w-full lg:min-h-[var(--crt-min-height-desktop)]"
+              />
             </div>
 
-            <div ref={crtWrapperRef} className="crt-slot w-full">
+            <div ref={crtWrapperRef} className="crt-stage-overlay">
               <CrtMonitorStage
+                slotRef={crtSlotRef}
+                scrollProgressRef={scrollProgressRef}
+                registerScrollRenderer={registerScrollRenderer}
                 onProgress={handleProgress}
                 onReady={handleReady}
                 onError={handleReady}
               />
             </div>
           </div>
-        </div>
-      </section>
+
+          <div
+            ref={screenShellRef}
+            data-crt-screen-shell
+            aria-label="CRT viewport"
+            className="crt-screen-shell"
+          />
+        </section>
+      </div>
     </main>
   );
 }

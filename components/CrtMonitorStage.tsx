@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 const CRT_MODEL_PATH = "/assets/3d/crt_monitor.glb";
 
 interface CrtMonitorStageProps {
+  slotRef: RefObject<HTMLDivElement | null>;
+  scrollProgressRef: RefObject<number>;
+  registerScrollRenderer?: (renderFn: (() => void) | null) => void;
   onProgress?: (percent: number) => void;
   onReady?: () => void;
   onError?: () => void;
@@ -53,10 +56,14 @@ function disposeObjectResources(root: THREE.Object3D): void {
 }
 
 /**
- * Three.js WebGL stage for public/assets/3d/crt_monitor.glb with capped DPR,
- * shader pre-compilation, visibility/offscreen rAF pausing, and full cleanup.
+ * Full-frame Three.js WebGL stage for public/assets/3d/crt_monitor.glb.
+ * Projects into slotRef at scrollProgress=0, then rotates square-on and pans/dollies
+ * directly into the CRT screen face as scrollProgress approaches 1.
  */
 export function CrtMonitorStage({
+  slotRef,
+  scrollProgressRef,
+  registerScrollRenderer,
   onProgress,
   onReady,
   onError,
@@ -68,11 +75,13 @@ export function CrtMonitorStage({
   const onProgressRef = useRef(onProgress);
   const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
+  const registerScrollRendererRef = useRef(registerScrollRenderer);
   useEffect(() => {
     onProgressRef.current = onProgress;
     onReadyRef.current = onReady;
     onErrorRef.current = onError;
-  }, [onProgress, onReady, onError]);
+    registerScrollRendererRef.current = registerScrollRenderer;
+  }, [onProgress, onReady, onError, registerScrollRenderer]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -116,13 +125,23 @@ export function CrtMonitorStage({
     const fillColor = readCssColor(styles, "--crt-fill-light");
     const ambientColor = readCssColor(styles, "--crt-ambient-light");
     const pinkRimColor = readCssColor(styles, "--accent-pink");
-    const targetExtent = readCssNumber(styles, "--crt-model-extent", 2.3);
-    const cameraZ = readCssNumber(styles, "--crt-camera-z", 5.05);
+    const targetExtent = readCssNumber(styles, "--crt-model-extent", 2.1);
+    const cameraZ = readCssNumber(styles, "--crt-camera-z", 4.9);
+    const screenTargetYToken = readCssNumber(
+      styles,
+      "--crt-screen-center-y",
+      0.14
+    );
+    const dollyEndZToken = readCssNumber(styles, "--crt-dolly-end-z", 1.55);
+    const hoverRadiusFactor = readCssNumber(
+      styles,
+      "--crt-hover-radius-factor",
+      0.55
+    );
+    const maxHoverTilt = readCssNumber(styles, "--crt-hover-max-tilt", 0.08);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.0, cameraZ);
-    camera.lookAt(0, 0, 0);
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 100);
 
     const ambientLight = new THREE.AmbientLight(ambientColor, 0.95);
     const hemiLight = new THREE.HemisphereLight(keyColor, ambientColor, 0.75);
@@ -137,11 +156,56 @@ export function CrtMonitorStage({
 
     scene.add(ambientLight, hemiLight, keyLight, fillLight, pinkRimLight);
 
-    const pivot = new THREE.Group();
-    const baseRotY = -Math.PI / 2 - 0.28;
+    const monitorGroup = new THREE.Group();
+    const hoverGroup = new THREE.Group();
+    const modelAlignGroup = new THREE.Group();
+    // Raw GLB front face points +X; rotate -90deg so front faces local +Z
+    modelAlignGroup.rotation.y = -Math.PI / 2;
+    hoverGroup.add(modelAlignGroup);
+    monitorGroup.add(hoverGroup);
+
+    const baseRotY = -0.28;
     const baseRotX = 0.06;
-    pivot.rotation.set(baseRotX, baseRotY, 0);
-    scene.add(pivot);
+    // Monitor transform stays fixed in world space; only the camera moves on scroll
+    monitorGroup.rotation.set(baseRotX, baseRotY, 0);
+    scene.add(monitorGroup);
+
+    const monitorQuat = new THREE.Quaternion().setFromEuler(
+      monitorGroup.rotation
+    );
+    const glassNormal = new THREE.Vector3(0, 0, 1)
+      .applyQuaternion(monitorQuat)
+      .normalize();
+
+    const startCamPos = new THREE.Vector3(0, 0, cameraZ);
+    const startLookAt = new THREE.Vector3(0, 0, 0);
+    const endLookAt = new THREE.Vector3();
+    const endCamPos = new THREE.Vector3();
+    const ctrlCamPos = new THREE.Vector3();
+    const currentCamPos = new THREE.Vector3();
+    const currentLookAt = new THREE.Vector3();
+
+    let crtWorldX = 0;
+    let crtWorldY = 0;
+    let startCamZ = cameraZ;
+    let screenTargetY = screenTargetYToken;
+    let dollyEndZ = dollyEndZToken;
+
+    const updateCameraTrajectory = () => {
+      startCamPos.set(0, 0, startCamZ);
+      endLookAt
+        .set(0, screenTargetY, 0)
+        .applyQuaternion(monitorQuat)
+        .add(monitorGroup.position);
+      endCamPos.copy(endLookAt).addScaledVector(glassNormal, dollyEndZ);
+
+      // Smooth arc swinging horizontally toward the CRT normal axis before final push
+      ctrlCamPos.set(
+        THREE.MathUtils.lerp(startCamPos.x, endCamPos.x, 0.55),
+        THREE.MathUtils.lerp(startCamPos.y, endCamPos.y, 0.35),
+        THREE.MathUtils.lerp(startCamPos.z, endCamPos.z, 0.5)
+      );
+    };
 
     const syncSize = () => {
       const width = container.clientWidth;
@@ -149,16 +213,60 @@ export function CrtMonitorStage({
       if (width === 0 || height === 0) {
         return;
       }
+
       const aspect = width / height;
       camera.aspect = aspect;
-      // Scale distance in narrow portrait viewports so horizontal FOV never clips the CRT
-      camera.position.z =
-        aspect < 0.85 ? cameraZ / Math.max(aspect, 0.65) : cameraZ;
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
-    };
 
-    syncSize();
+      const slotEl = slotRef.current;
+      if (!slotEl) {
+        crtWorldX = 0;
+        crtWorldY = 0;
+        startCamZ = aspect < 0.85 ? cameraZ / Math.max(aspect, 0.65) : cameraZ;
+        monitorGroup.position.set(0, 0, 0);
+        updateCameraTrajectory();
+        return;
+      }
+
+      const containerRect = container.getBoundingClientRect();
+      const slotRect = slotEl.getBoundingClientRect();
+      const scaleX = containerRect.width / width;
+      const scaleY = containerRect.height / height;
+      if (
+        slotRect.width === 0 ||
+        slotRect.height === 0 ||
+        scaleX <= 0 ||
+        scaleY <= 0
+      ) {
+        return;
+      }
+
+      // Normalize rects against ancestor CSS scale (e.g. initial hero scale(0.18))
+      const slotW = slotRect.width / scaleX;
+      const slotH = slotRect.height / scaleY;
+
+      const slotAspect = slotW / slotH;
+      const baseZ =
+        slotAspect < 0.85 ? cameraZ / Math.max(slotAspect, 0.65) : cameraZ;
+      const scaleH = height / slotH;
+      startCamZ = baseZ * scaleH;
+
+      const slotCenterX =
+        (slotRect.left - containerRect.left) / scaleX + slotW * 0.5;
+      const slotCenterY =
+        (slotRect.top - containerRect.top) / scaleY + slotH * 0.5;
+
+      const visibleWorldH =
+        2 * startCamZ * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const worldPerPx = visibleWorldH / height;
+
+      // Anchor CRT monitor in its resting right-side (or stacked mobile) world position
+      crtWorldX = (slotCenterX - width * 0.5) * worldPerPx;
+      crtWorldY = -(slotCenterY - height * 0.5) * worldPerPx;
+      monitorGroup.position.set(crtWorldX, crtWorldY, 0);
+      updateCameraTrajectory();
+    };
 
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
@@ -173,14 +281,37 @@ export function CrtMonitorStage({
     let currentPointerY = 0;
 
     const handlePointerMove = (event: PointerEvent) => {
-      const rect = container.getBoundingClientRect();
+      if (scrollProgressRef.current > 0.2) {
+        targetPointerX = 0;
+        targetPointerY = 0;
+        return;
+      }
+
+      const hoverTarget = slotRef.current ?? container;
+      const rect = hoverTarget.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) {
         return;
       }
-      const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = ((event.clientY - rect.top) / rect.height) * 2 - 1;
-      targetPointerX = THREE.MathUtils.clamp(nx, -1, 1);
-      targetPointerY = THREE.MathUtils.clamp(ny, -1, 1);
+
+      const centerX = rect.left + rect.width * 0.5;
+      const centerY = rect.top + rect.height * 0.5;
+      const halfSize = Math.min(rect.width, rect.height) * 0.5;
+      const radius = Math.max(1, halfSize * hoverRadiusFactor);
+
+      const dx = event.clientX - centerX;
+      const dy = event.clientY - centerY;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist >= radius) {
+        targetPointerX = 0;
+        targetPointerY = 0;
+        return;
+      }
+
+      // Linear tilt near center with C1 smoothstep falloff to 0 at the localized perimeter
+      const falloff = THREE.MathUtils.smoothstep(1 - dist / radius, 0, 0.35);
+      targetPointerX = (dx / radius) * falloff;
+      targetPointerY = (dy / radius) * falloff;
     };
 
     const handlePointerLeave = () => {
@@ -189,15 +320,57 @@ export function CrtMonitorStage({
     };
 
     if (finePointer && !reducedMotion) {
-      container.addEventListener("pointermove", handlePointerMove, {
+      window.addEventListener("pointermove", handlePointerMove, {
         passive: true,
       });
-      container.addEventListener("pointerleave", handlePointerLeave, {
+      document.addEventListener("pointerleave", handlePointerLeave, {
         passive: true,
       });
     }
 
-    const startTime = performance.now();
+    const applySceneFrame = () => {
+      const p = reducedMotion
+        ? 0
+        : THREE.MathUtils.clamp(scrollProgressRef.current, 0, 1);
+
+      const pointerWeight = 1 - THREE.MathUtils.clamp(p * 5, 0, 1);
+      currentPointerX += (targetPointerX - currentPointerX) * 0.08;
+      currentPointerY += (targetPointerY - currentPointerY) * 0.08;
+
+      // Hover micro-tilt applies only around scroll=0 and damps cleanly to 0 on scroll;
+      // monitorGroup itself stays frozen in world space.
+      hoverGroup.rotation.y = currentPointerX * maxHoverTilt * pointerWeight;
+      hoverGroup.rotation.x =
+        currentPointerY * (maxHoverTilt * 0.56) * pointerWeight;
+
+      // Interpolate only camera position (quadratic Bezier arc) and lookAt onto glass normal
+      const tCam = THREE.MathUtils.smoothstep(p, 0, 0.92);
+      const tLook = THREE.MathUtils.smoothstep(p, 0, 0.62);
+      const invCam = 1 - tCam;
+
+      currentCamPos.set(
+        invCam * invCam * startCamPos.x +
+          2 * invCam * tCam * ctrlCamPos.x +
+          tCam * tCam * endCamPos.x,
+        invCam * invCam * startCamPos.y +
+          2 * invCam * tCam * ctrlCamPos.y +
+          tCam * tCam * endCamPos.y,
+        invCam * invCam * startCamPos.z +
+          2 * invCam * tCam * ctrlCamPos.z +
+          tCam * tCam * endCamPos.z
+      );
+      currentLookAt.lerpVectors(startLookAt, endLookAt, tLook);
+
+      camera.position.copy(currentCamPos);
+      camera.lookAt(currentLookAt);
+      renderer.render(scene, camera);
+    };
+
+    registerScrollRendererRef.current?.(() => {
+      if (!disposed && isModelReady) {
+        applySceneFrame();
+      }
+    });
 
     const stopLoop = () => {
       if (rafId !== null) {
@@ -212,15 +385,7 @@ export function CrtMonitorStage({
         return;
       }
 
-      const elapsed = (performance.now() - startTime) * 0.001;
-      currentPointerX += (targetPointerX - currentPointerX) * 0.07;
-      currentPointerY += (targetPointerY - currentPointerY) * 0.07;
-
-      const idleSway = Math.sin(elapsed * 0.65) * 0.035;
-      pivot.rotation.y = baseRotY + currentPointerX * 0.18 + idleSway;
-      pivot.rotation.x = baseRotX + currentPointerY * 0.1;
-
-      renderer.render(scene, camera);
+      applySceneFrame();
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -253,11 +418,16 @@ export function CrtMonitorStage({
 
     const resizeObserver = new ResizeObserver(() => {
       syncSize();
-      if (isModelReady && (reducedMotion || document.hidden || !isInView)) {
-        renderer.render(scene, camera);
+      if (isModelReady) {
+        applySceneFrame();
       }
     });
     resizeObserver.observe(container);
+    if (slotRef.current) {
+      resizeObserver.observe(slotRef.current);
+    }
+
+    syncSize();
 
     const manager = new THREE.LoadingManager();
     manager.onProgress = (_url, itemsLoaded, itemsTotal) => {
@@ -294,10 +464,19 @@ export function CrtMonitorStage({
           -center.z * scale
         );
 
-        pivot.add(loadedRoot);
+        modelAlignGroup.add(loadedRoot);
+
+        // Derive front-face glass target from normalized aligned Box3
+        const alignedBox = new THREE.Box3().setFromObject(modelAlignGroup);
+        const alignedSize = new THREE.Vector3();
+        alignedBox.getSize(alignedSize);
+        screenTargetY = Math.max(screenTargetYToken, alignedSize.y * 0.075);
+        dollyEndZ = Math.max(dollyEndZToken, alignedBox.max.z + 0.55);
+
         syncSize();
+        applySceneFrame();
         renderer.compile(scene, camera);
-        renderer.render(scene, camera);
+        applySceneFrame();
 
         isModelReady = true;
         setStatus("ready");
@@ -324,31 +503,32 @@ export function CrtMonitorStage({
 
     return () => {
       disposed = true;
+      registerScrollRendererRef.current?.(null);
       stopLoop();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
       resizeObserver.disconnect();
       if (finePointer && !reducedMotion) {
-        container.removeEventListener("pointermove", handlePointerMove);
-        container.removeEventListener("pointerleave", handlePointerLeave);
+        window.removeEventListener("pointermove", handlePointerMove);
+        document.removeEventListener("pointerleave", handlePointerLeave);
       }
       if (loadedRoot) {
         disposeObjectResources(loadedRoot);
       }
       renderer.dispose();
     };
-  }, []);
+  }, [slotRef, scrollProgressRef]);
 
   return (
     <div
       ref={containerRef}
       data-crt-stage
-      className="relative flex min-h-[var(--crt-min-height-mobile)] w-full items-center justify-center lg:min-h-[var(--crt-min-height-desktop)]"
+      className="crt-stage-overlay pointer-events-none"
     >
       <canvas
         ref={canvasRef}
         aria-label="3D CRT monitor model"
-        className="block h-full min-h-[var(--crt-min-height-mobile)] w-full lg:min-h-[var(--crt-min-height-desktop)]"
+        className="block h-full w-full"
       />
       {status === "error" && (
         <div className="absolute inset-0 flex items-center justify-center border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--ink-muted)]">
