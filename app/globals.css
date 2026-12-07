@@ -28,6 +28,7 @@
   --crt-dolly-end-z: 1.55;
   --crt-hover-radius-factor: 0.55;
   --crt-hover-max-tilt: 0.08;
+  --crt-screen-emissive-intensity: 0.9;
 
   /* GlyphSwell CRT interior backdrop tokens */
   --glyph-bg: #07090a;
