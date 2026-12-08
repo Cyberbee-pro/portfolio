@@ -508,7 +508,7 @@ export function HeroRevealStage({
           <div
             ref={frameRef}
             data-hero-frame
-            className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-inset))] w-full items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
+            className="hero-frame bg-[var(--bg-canvas)]"
           >
             <div
               aria-hidden="true"
@@ -534,13 +534,15 @@ export function HeroRevealStage({
                 bands={0.9}
                 variation={12}
                 paused={!heroRevealed || isScreenActive}
+                scrollProgressRef={scrollProgressRef}
                 data-holo-paused={
                   !heroRevealed || isScreenActive ? "true" : "false"
                 }
               />
             </div>
 
-            <div className="welcome-split relative z-10">
+            <div className="relative z-10 flex h-full w-full items-center p-[var(--frame-pad)]">
+              <div className="welcome-split">
               <div ref={copyGroupRef} className="flex flex-col items-start">
                 <div className="hero-card-stack">
                   <div
@@ -575,6 +577,7 @@ export function HeroRevealStage({
                 aria-hidden="true"
                 className="crt-slot min-h-[var(--crt-min-height-mobile)] w-full lg:min-h-[var(--crt-min-height-desktop)]"
               />
+              </div>
             </div>
 
             <div ref={crtWrapperRef} className="crt-stage-overlay">

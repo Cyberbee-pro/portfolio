@@ -40,7 +40,7 @@
   --crt-hover-max-tilt: 0.08;
   --crt-screen-emissive-intensity: 0.9;
 
-  /* GridPulse background tokens */
+  /* GridPulse background tokens (original vertical 60deg -> 150deg phosphor ramp) */
   --color-background: var(--bg-surface);
   --color-foreground: var(--ink-primary);
   --grid-pulse-line: rgba(251, 247, 248, 0.08);
@@ -49,6 +49,31 @@
     #000 48%,
     transparent 100%
   );
+  --grid-pulse-stops-dark-0: hsl(60 94% 72%), hsl(30 94% 72%), hsl(0 94% 72%), hsl(330 94% 72%), hsl(300 94% 72%), hsl(270 94% 72%), hsl(240 94% 72%), hsl(210 94% 72%), hsl(180 94% 72%), hsl(150 94% 72%);
+  --grid-pulse-stops-dark-1: hsl(60 94% 65%), hsl(30 94% 65%), hsl(0 94% 65%), hsl(330 94% 65%), hsl(300 94% 65%), hsl(270 94% 65%), hsl(240 94% 65%), hsl(210 94% 65%), hsl(180 94% 65%), hsl(150 94% 65%);
+  --grid-pulse-stops-dark-2: hsl(60 94% 58%), hsl(30 94% 58%), hsl(0 94% 58%), hsl(330 94% 58%), hsl(300 94% 58%), hsl(270 94% 58%), hsl(240 94% 58%), hsl(210 94% 58%), hsl(180 94% 58%), hsl(150 94% 58%);
+  --grid-pulse-stops-dark-3: hsl(60 94% 51%), hsl(30 94% 51%), hsl(0 94% 51%), hsl(330 94% 51%), hsl(300 94% 51%), hsl(270 94% 51%), hsl(240 94% 51%), hsl(210 94% 51%), hsl(180 94% 51%), hsl(150 94% 51%);
+  --grid-pulse-stops-dark-4: hsl(60 94% 44%), hsl(30 94% 44%), hsl(0 94% 44%), hsl(330 94% 44%), hsl(300 94% 44%), hsl(270 94% 44%), hsl(240 94% 44%), hsl(210 94% 44%), hsl(180 94% 44%), hsl(150 94% 44%);
+  --grid-pulse-stops-light-0: hsl(60 94% 88%), hsl(30 94% 88%), hsl(0 94% 88%), hsl(330 94% 88%), hsl(300 94% 88%), hsl(270 94% 88%), hsl(240 94% 88%), hsl(210 94% 88%), hsl(180 94% 88%), hsl(150 94% 88%);
+  --grid-pulse-stops-light-1: hsl(60 94% 80%), hsl(30 94% 80%), hsl(0 94% 80%), hsl(330 94% 80%), hsl(300 94% 80%), hsl(270 94% 80%), hsl(240 94% 80%), hsl(210 94% 80%), hsl(180 94% 80%), hsl(150 94% 80%);
+  --grid-pulse-stops-light-2: hsl(60 94% 72%), hsl(30 94% 72%), hsl(0 94% 72%), hsl(330 94% 72%), hsl(300 94% 72%), hsl(270 94% 72%), hsl(240 94% 72%), hsl(210 94% 72%), hsl(180 94% 72%), hsl(150 94% 72%);
+  --grid-pulse-stops-light-3: hsl(60 94% 64%), hsl(30 94% 64%), hsl(0 94% 64%), hsl(330 94% 64%), hsl(300 94% 64%), hsl(270 94% 64%), hsl(240 94% 64%), hsl(210 94% 64%), hsl(180 94% 64%), hsl(150 94% 64%);
+  --grid-pulse-stops-light-4: hsl(60 94% 56%), hsl(30 94% 56%), hsl(0 94% 56%), hsl(330 94% 56%), hsl(300 94% 56%), hsl(270 94% 56%), hsl(240 94% 56%), hsl(210 94% 56%), hsl(180 94% 56%), hsl(150 94% 56%);
+  --grid-pulse-faint: 0.13;
+  --grid-pulse-fade: 2.2;
+  --grid-pulse-pad: 5;
+  --grid-pulse-fade-in-ms: 160;
+  --grid-pulse-fade-out-ms: 750;
+  --grid-pulse-ambient-interval-ms: 680;
+  --grid-pulse-ambient-cluster-radius: 2.3;
+  --grid-pulse-ambient-decay-ms: 1150;
+  --grid-pulse-ambient-max-active: 210;
+  --grid-pulse-ignition-ms: 640;
+  --grid-pulse-ignition-band-cells: 4;
+  --grid-pulse-scroll-step-px: 26;
+  --grid-pulse-scroll-cluster-radius: 2.7;
+  --grid-pulse-scroll-decay-ms: 920;
+  --grid-pulse-pointer-idle-ms: 1500;
 
   /* BurinHatch portfolio stage tokens */
   --burin-ink: var(--ink-primary);

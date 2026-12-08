@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type HTMLAttributes } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type RefObject,
+} from "react";
 
 import "./HoloMosaic.css";
 
@@ -451,6 +457,7 @@ export interface HoloMosaicProps extends HTMLAttributes<HTMLDivElement> {
   lightMode?: boolean;
   paused?: boolean;
   dpr?: number;
+  scrollProgressRef?: RefObject<number>;
 }
 
 /**
@@ -491,6 +498,7 @@ export function HoloMosaic({
   lightMode = false,
   paused = false,
   dpr,
+  scrollProgressRef,
   className = "",
   ...rest
 }: HoloMosaicProps) {
@@ -534,6 +542,7 @@ export function HoloMosaic({
     lightMode,
     paused,
     dpr,
+    scrollProgressRef,
   };
   const settingsRef = useRef(settings);
 
@@ -596,6 +605,16 @@ export function HoloMosaic({
       pointer: { x: 0, y: 0, inside: false },
       light: { x: 0, y: 0, vx: 0, vy: 0, placed: false },
       hover: { x: 0, y: 0, vx: 0, vy: 0, presence: 0, placed: false },
+      crtTarget: { rotX: 0, rotY: 0, velocity: 0, scroll: 0 },
+      crtSmooth: { rotX: 0, rotY: 0, velocity: 0, scroll: 0 },
+      motion: {
+        overscanScale: 1.1,
+        parallaxX: 18,
+        parallaxY: 14,
+        scrollZoomDelta: 0.12,
+        crtLightGain: 0.42,
+      },
+      lastCanvasTransform: "",
       follow: 0,
       waves: [] as WavePulse[],
     };
@@ -624,8 +643,66 @@ export function HoloMosaic({
       return [r / 255, g / 255, b / 255];
     };
 
+    const readMotionToken = (
+      styles: CSSStyleDeclaration,
+      token: string,
+      fallback: number
+    ): number => {
+      const parsed = Number.parseFloat(styles.getPropertyValue(token).trim());
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+
+    const resolveMotionTokens = (styles: CSSStyleDeclaration) => {
+      state.motion.overscanScale = readMotionToken(
+        styles,
+        "--holo-overscan-scale",
+        1.1
+      );
+      state.motion.parallaxX = readMotionToken(styles, "--holo-parallax-x", 18);
+      state.motion.parallaxY = readMotionToken(styles, "--holo-parallax-y", 14);
+      state.motion.scrollZoomDelta = readMotionToken(
+        styles,
+        "--holo-scroll-zoom-delta",
+        0.12
+      );
+      state.motion.crtLightGain = readMotionToken(
+        styles,
+        "--holo-crt-light-gain",
+        0.42
+      );
+    };
+
+    const applyCanvasTransform = () => {
+      if (reduce) {
+        if (state.lastCanvasTransform !== "none") {
+          state.lastCanvasTransform = "none";
+          canvas.style.transform = "none";
+        }
+        return;
+      }
+      const rawScroll =
+        settingsRef.current.scrollProgressRef?.current ??
+        state.crtSmooth.scroll;
+      const zoomT = clamp(rawScroll / 0.85, 0, 1);
+      const easedZoom = zoomT * zoomT * (3 - 2 * zoomT);
+      const tx = -state.crtSmooth.rotY * state.motion.parallaxX;
+      const ty =
+        -state.crtSmooth.rotX * state.motion.parallaxY -
+        easedZoom * (state.motion.parallaxY * 0.5);
+      const scale =
+        state.motion.overscanScale + easedZoom * state.motion.scrollZoomDelta;
+      const nextTransform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(
+        2
+      )}px, 0) scale(${scale.toFixed(4)})`;
+      if (nextTransform !== state.lastCanvasTransform) {
+        state.lastCanvasTransform = nextTransform;
+        canvas.style.transform = nextTransform;
+      }
+    };
+
     const resolveColors = (s: typeof settings) => {
       const styles = getComputedStyle(document.documentElement);
+      resolveMotionTokens(styles);
       const resolvedColor =
         s.color || styles.getPropertyValue("--holo-color").trim();
       const resolvedMetal =
@@ -741,6 +818,8 @@ export function HoloMosaic({
         state.light.y = home.y;
         state.light.placed = true;
       }
+      resolveMotionTokens(getComputedStyle(document.documentElement));
+      applyCanvasTransform();
       render();
     };
 
@@ -806,9 +885,20 @@ export function HoloMosaic({
           state.introStarted = true;
         }
         last = 0;
+        applyCanvasTransform();
         render();
         return;
       }
+
+      const crtBlend = dt > 0 ? 1 - Math.exp(-dt / 0.09) : 1;
+      state.crtSmooth.rotX +=
+        (state.crtTarget.rotX - state.crtSmooth.rotX) * crtBlend;
+      state.crtSmooth.rotY +=
+        (state.crtTarget.rotY - state.crtSmooth.rotY) * crtBlend;
+      state.crtSmooth.velocity +=
+        (state.crtTarget.velocity - state.crtSmooth.velocity) * crtBlend;
+      state.crtSmooth.scroll +=
+        (state.crtTarget.scroll - state.crtSmooth.scroll) * crtBlend;
 
       const { pointer, light, hover } = state;
       const active = s.mouseInteraction && pointer.inside;
@@ -817,32 +907,61 @@ export function HoloMosaic({
         ((active ? 1 : 0) - state.follow) *
         (1 - Math.exp(-dt / (active ? 0.45 : 1.2)));
       const home = wander();
+      const crtShiftX =
+        (state.crtSmooth.rotY +
+          state.crtSmooth.velocity * 0.45 * state.crtSmooth.rotY) *
+        state.motion.crtLightGain;
+      const crtShiftY =
+        (-state.crtSmooth.rotX +
+          state.crtSmooth.velocity * 0.35 * state.crtSmooth.rotX) *
+        state.motion.crtLightGain;
       const goal = target
         ? {
-            x: home.x + (target.x - home.x) * state.follow,
-            y: home.y + (target.y - home.y) * state.follow,
+            x: home.x + (target.x - home.x) * state.follow + crtShiftX,
+            y: home.y + (target.y - home.y) * state.follow + crtShiftY,
           }
-        : home;
+        : {
+            x: home.x + crtShiftX,
+            y: home.y + crtShiftY,
+          };
       if (dt > 0) spring(light, goal, 38, 11, dt);
-      if (target) {
+      const crtHoverTarget =
+        !target && state.crtSmooth.velocity > 0.015
+          ? {
+              x: 0.25 * aspect() + state.crtSmooth.rotY * 0.14,
+              y: state.crtSmooth.rotX * 0.14,
+            }
+          : null;
+      const effectiveHoverTarget = target ?? crtHoverTarget;
+      if (effectiveHoverTarget) {
         if (!hover.placed) {
-          hover.x = target.x;
-          hover.y = target.y;
+          hover.x = effectiveHoverTarget.x;
+          hover.y = effectiveHoverTarget.y;
           hover.vx = 0;
           hover.vy = 0;
           hover.placed = true;
         }
-        if (dt > 0) spring(hover, target, 90, 18, dt);
+        if (dt > 0) spring(hover, effectiveHoverTarget, 90, 18, dt);
       }
-      const hoverGoal = target ? 1 : 0;
+      const hoverGoal = target
+        ? 1
+        : clamp(state.crtSmooth.velocity * state.motion.crtLightGain, 0, 0.75);
       hover.presence +=
         (hoverGoal - hover.presence) *
         (1 - Math.exp(-dt / (hoverGoal > hover.presence ? 0.3 : 0.6)));
-      if (!target && hover.presence < 0.001) hover.placed = false;
+      if (!effectiveHoverTarget && hover.presence < 0.001) {
+        hover.placed = false;
+      }
 
+      applyCanvasTransform();
       render();
 
+      const crtSettling =
+        Math.abs(state.crtTarget.rotX - state.crtSmooth.rotX) > 0.001 ||
+        Math.abs(state.crtTarget.rotY - state.crtSmooth.rotY) > 0.001 ||
+        Math.abs(state.crtTarget.velocity - state.crtSmooth.velocity) > 0.001;
       const settling =
+        crtSettling ||
         Math.abs(hoverGoal - hover.presence) > 0.002 ||
         Math.hypot(light.vx, light.vy) > 0.0005 ||
         Math.hypot(goal.x - light.x, goal.y - light.y) > 0.0005 ||
@@ -918,6 +1037,35 @@ export function HoloMosaic({
       wake();
     };
 
+    const onCrtTransform = (event: Event) => {
+      if (reduce || settingsRef.current.paused) return;
+      const detail = (
+        event as CustomEvent<{
+          rotX?: number;
+          rotY?: number;
+          velocity?: number;
+          scroll?: number;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (typeof detail.rotX === "number" && Number.isFinite(detail.rotX)) {
+        state.crtTarget.rotX = clamp(detail.rotX, -1, 1);
+      }
+      if (typeof detail.rotY === "number" && Number.isFinite(detail.rotY)) {
+        state.crtTarget.rotY = clamp(detail.rotY, -1, 1);
+      }
+      if (
+        typeof detail.velocity === "number" &&
+        Number.isFinite(detail.velocity)
+      ) {
+        state.crtTarget.velocity = clamp(detail.velocity, 0, 1);
+      }
+      if (typeof detail.scroll === "number" && Number.isFinite(detail.scroll)) {
+        state.crtTarget.scroll = clamp(detail.scroll, 0, 1);
+      }
+      wake();
+    };
+
     const onVisibility = () => {
       last = 0;
       wake();
@@ -944,6 +1092,7 @@ export function HoloMosaic({
     intersection.observe(container);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("crt:transform", onCrtTransform);
     document.documentElement.addEventListener("pointerleave", onPointerLeave);
     document.addEventListener("visibilitychange", onVisibility);
     canvas.addEventListener("webglcontextlost", onLost);
@@ -973,6 +1122,7 @@ export function HoloMosaic({
       intersection.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("crt:transform", onCrtTransform);
       document.documentElement.removeEventListener(
         "pointerleave",
         onPointerLeave
