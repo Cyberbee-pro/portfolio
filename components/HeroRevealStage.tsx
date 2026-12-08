@@ -9,13 +9,22 @@ import {
   type ReactNode,
 } from "react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
-import type { PublicSiteConfig } from "@/lib/about-core";
+import type {
+  ProjectItem,
+  PublicSiteConfig,
+  PublicSkill,
+} from "@/lib/about-core";
 import { CrtMonitorStage } from "@/components/CrtMonitorStage";
 import { GridPulse } from "@/components/ui/grid-pulse";
 import { HoloMosaic } from "@/components/ui/HoloMosaic";
+import { ProjectsSection } from "@/components/ProjectsSection";
+import { SkillsSection } from "@/components/SkillsSection";
+import { VisitorReconModal } from "@/components/ui/VisitorReconModal";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
+  skills: PublicSkill[];
+  projects: ProjectItem[];
   children?: ReactNode;
 }
 
@@ -26,6 +35,8 @@ interface HeroRevealStageProps {
  */
 export function HeroRevealStage({
   siteConfig,
+  skills,
+  projects,
   children,
 }: HeroRevealStageProps) {
   const runnerRef = useRef<HTMLDivElement | null>(null);
@@ -43,6 +54,8 @@ export function HeroRevealStage({
   const screenShellRef = useRef<HTMLDivElement | null>(null);
   const pageWipeRef = useRef<HTMLDivElement | null>(null);
   const nextPageShellRef = useRef<HTMLDivElement | null>(null);
+  const projectsWipeRef = useRef<HTMLDivElement | null>(null);
+  const projectsPageShellRef = useRef<HTMLDivElement | null>(null);
 
   const targetProgressRef = useRef(0);
   const isCompiledRef = useRef(false);
@@ -52,6 +65,24 @@ export function HeroRevealStage({
   const [heroRevealed, setHeroRevealed] = useState(false);
   const [isScreenActive, setIsScreenActive] = useState(false);
   const isScreenActiveRef = useRef(false);
+  const [isNextPageActive, setIsNextPageActive] = useState(false);
+  const isNextPageActiveRef = useRef(false);
+  const [isSkillsExiting, setIsSkillsExiting] = useState(false);
+  const isSkillsExitingRef = useRef(false);
+  const [isProjectsActive, setIsProjectsActive] = useState(false);
+  const isProjectsActiveRef = useRef(false);
+  const [isReconOpen, setIsReconOpen] = useState(false);
+  const [prevCanTriggerRecon, setPrevCanTriggerRecon] = useState(false);
+  const bioHostRef = useRef<HTMLDivElement | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+
+  const canTriggerRecon = isScreenActive && !isNextPageActive;
+  if (canTriggerRecon !== prevCanTriggerRecon) {
+    setPrevCanTriggerRecon(canTriggerRecon);
+    if (!canTriggerRecon && isReconOpen) {
+      setIsReconOpen(false);
+    }
+  }
 
   const scrollProgressRef = useRef(0);
   const scrollRenderCbRef = useRef<(() => void) | null>(null);
@@ -265,6 +296,8 @@ export function HeroRevealStage({
     const screenShellEl = screenShellRef.current;
     const pageWipeEl = pageWipeRef.current;
     const nextPageShellEl = nextPageShellRef.current;
+    const projectsWipeEl = projectsWipeRef.current;
+    const projectsPageShellEl = projectsPageShellRef.current;
     const frameEl = frameRef.current;
     if (
       !runwayEl ||
@@ -272,6 +305,8 @@ export function HeroRevealStage({
       !screenShellEl ||
       !pageWipeEl ||
       !nextPageShellEl ||
+      !projectsWipeEl ||
+      !projectsPageShellEl ||
       !frameEl
     ) {
       return;
@@ -300,11 +335,20 @@ export function HeroRevealStage({
     let isRunwayInView = true;
     let isWipeTriggered = false;
     let nextPageTimerId: number | null = null;
+    let isProjectsWipeTriggered = false;
+    let projectsPageTimerId: number | null = null;
 
     const clearNextPageTimer = () => {
       if (nextPageTimerId !== null) {
         window.clearTimeout(nextPageTimerId);
         nextPageTimerId = null;
+      }
+    };
+
+    const clearProjectsPageTimer = () => {
+      if (projectsPageTimerId !== null) {
+        window.clearTimeout(projectsPageTimerId);
+        projectsPageTimerId = null;
       }
     };
 
@@ -315,9 +359,10 @@ export function HeroRevealStage({
     };
 
     const applyScrollProgress = (p: number) => {
-      const entryProgress = Math.min(1, Math.max(0, p / 0.5));
-      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.54) / 0.18));
-      const nextPageProgress = Math.min(1, Math.max(0, (p - 0.8) / 0.2));
+      const entryProgress = Math.min(1, Math.max(0, p / 0.38));
+      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.4) / 0.14));
+      const nextPageProgress = Math.min(1, Math.max(0, (p - 0.56) / 0.12));
+      const projectsProgress = Math.min(1, Math.max(0, (p - 0.84) / 0.16));
       scrollProgressRef.current = entryProgress;
 
       const exitT = Math.min(1, Math.max(0, entryProgress / 0.45));
@@ -337,8 +382,14 @@ export function HeroRevealStage({
         setIsScreenActive(isShellActive);
       }
       const isExitingToNext = nextPageProgress >= 0.25;
-      const activeStart = 0.5 * 0.85;
-      const depthSpan = Math.max(0.01, 0.8 - activeStart);
+      const isExitingToProjects = projectsProgress >= 0.25;
+      if (isExitingToProjects !== isSkillsExitingRef.current) {
+        isSkillsExitingRef.current = isExitingToProjects;
+        setIsSkillsExiting(isExitingToProjects);
+      }
+
+      const activeStart = 0.38 * 0.85;
+      const depthSpan = Math.max(0.01, 0.56 - activeStart);
       const depthProgress = isShellActive
         ? Math.min(1, Math.max(0, (p - activeStart) / depthSpan))
         : 0;
@@ -362,25 +413,65 @@ export function HeroRevealStage({
       pageWipeEl.dataset.wipeActive = isExitingToNext ? "true" : "false";
       pageWipeEl.dataset.progress = nextPageProgress.toFixed(4);
 
+      const setNextPageState = (next: boolean) => {
+        nextPageShellEl.dataset.active = next ? "true" : "false";
+        nextPageShellEl.style.pointerEvents =
+          next && !isExitingToProjects ? "auto" : "none";
+        if (next !== isNextPageActiveRef.current) {
+          isNextPageActiveRef.current = next;
+          setIsNextPageActive(next);
+        }
+      };
+
       if (isExitingToNext !== isWipeTriggered) {
         isWipeTriggered = isExitingToNext;
         clearNextPageTimer();
 
         if (isExitingToNext) {
           if (wipeTotalMs <= 0) {
-            nextPageShellEl.dataset.active = "true";
-            nextPageShellEl.style.pointerEvents = "auto";
+            setNextPageState(true);
           } else {
             nextPageTimerId = window.setTimeout(() => {
               nextPageTimerId = null;
               if (!isWipeTriggered) return;
-              nextPageShellEl.dataset.active = "true";
-              nextPageShellEl.style.pointerEvents = "auto";
+              setNextPageState(true);
             }, wipeTotalMs);
           }
         } else {
-          nextPageShellEl.dataset.active = "false";
-          nextPageShellEl.style.pointerEvents = "none";
+          setNextPageState(false);
+        }
+      } else if (isNextPageActiveRef.current) {
+        nextPageShellEl.style.pointerEvents = isExitingToProjects ? "none" : "auto";
+      }
+
+      projectsWipeEl.dataset.wipeActive = isExitingToProjects ? "true" : "false";
+      projectsWipeEl.dataset.progress = projectsProgress.toFixed(4);
+
+      const setProjectsPageState = (next: boolean) => {
+        projectsPageShellEl.dataset.active = next ? "true" : "false";
+        projectsPageShellEl.style.pointerEvents = next ? "auto" : "none";
+        if (next !== isProjectsActiveRef.current) {
+          isProjectsActiveRef.current = next;
+          setIsProjectsActive(next);
+        }
+      };
+
+      if (isExitingToProjects !== isProjectsWipeTriggered) {
+        isProjectsWipeTriggered = isExitingToProjects;
+        clearProjectsPageTimer();
+
+        if (isExitingToProjects) {
+          if (wipeTotalMs <= 0) {
+            setProjectsPageState(true);
+          } else {
+            projectsPageTimerId = window.setTimeout(() => {
+              projectsPageTimerId = null;
+              if (!isProjectsWipeTriggered) return;
+              setProjectsPageState(true);
+            }, wipeTotalMs);
+          }
+        } else {
+          setProjectsPageState(false);
         }
       }
 
@@ -461,6 +552,7 @@ export function HeroRevealStage({
     return () => {
       stopScrollLoop();
       clearNextPageTimer();
+      clearProjectsPageTimer();
       window.removeEventListener("scroll", syncScrollTarget);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
@@ -478,6 +570,62 @@ export function HeroRevealStage({
     targetProgressRef.current = 100;
     isCompiledRef.current = true;
   }, []);
+
+  const handleCloseRecon = useCallback(() => {
+    setIsReconOpen(false);
+    const triggerEl = lastTriggerRef.current;
+    if (triggerEl && isScreenActiveRef.current && !isNextPageActiveRef.current) {
+      window.requestAnimationFrame(() => triggerEl.focus());
+    }
+  }, []);
+
+  useEffect(() => {
+    const hostEl = bioHostRef.current;
+    if (!hostEl) return;
+
+    const syncBioA11y = () => {
+      const bioEl = hostEl.querySelector<HTMLElement>("[data-burin-bio-card]");
+      if (!bioEl) return;
+      bioEl.setAttribute("role", "button");
+      bioEl.setAttribute("aria-haspopup", "dialog");
+      bioEl.setAttribute("aria-label", "Inspect visitor terminal recon");
+      bioEl.setAttribute("tabindex", canTriggerRecon ? "0" : "-1");
+    };
+
+    const handleTrigger = (eventTarget: EventTarget | null) => {
+      if (!(eventTarget instanceof Element) || !canTriggerRecon) return;
+      if (eventTarget.closest("a, button")) return;
+      const bioEl = eventTarget.closest<HTMLElement>("[data-burin-bio-card]");
+      if (!bioEl) return;
+      lastTriggerRef.current = bioEl;
+      setIsReconOpen(true);
+    };
+
+    const onClick = (event: MouseEvent) => {
+      handleTrigger(event.target);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest("a, button")) return;
+      if (!target.closest("[data-burin-bio-card]")) return;
+      event.preventDefault();
+      handleTrigger(target);
+    };
+
+    syncBioA11y();
+    const observer = new MutationObserver(syncBioA11y);
+    observer.observe(hostEl, { childList: true, subtree: true });
+
+    hostEl.addEventListener("click", onClick);
+    hostEl.addEventListener("keydown", onKeyDown);
+    return () => {
+      observer.disconnect();
+      hostEl.removeEventListener("click", onClick);
+      hostEl.removeEventListener("keydown", onKeyDown);
+    };
+  }, [canTriggerRecon]);
 
   return (
     <main className="relative w-full bg-[var(--bg-canvas)]">
@@ -605,7 +753,9 @@ export function HeroRevealStage({
           >
             <GridPulse />
             {children && (
-              <div className="relative z-10 h-full w-full">{children}</div>
+              <div ref={bioHostRef} className="relative z-10 h-full w-full">
+                {children}
+              </div>
             )}
           </div>
 
@@ -626,11 +776,46 @@ export function HeroRevealStage({
             ref={nextPageShellRef}
             data-next-page-shell
             data-active="false"
-            aria-label="Next section"
+            aria-label="Competencies and skills"
+            aria-hidden={!isNextPageActive || isProjectsActive}
             className="next-page-shell"
-          />
+          >
+            <SkillsSection
+              skills={skills}
+              isActive={isNextPageActive}
+              isExiting={isSkillsExiting}
+              isCoveredByProjectsWipe={isProjectsActive}
+            />
+          </div>
+
+          {/* // this is art */}
+          <div
+            ref={projectsWipeRef}
+            data-page-wipe-stage
+            data-projects-wipe-stage
+            data-wipe-active="false"
+            data-progress="0"
+            aria-hidden="true"
+            className="page-wipe-stage projects-wipe-stage"
+          >
+            <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
+            <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
+          </div>
+
+          <div
+            ref={projectsPageShellRef}
+            data-projects-page-shell
+            data-active="false"
+            aria-label="Projects"
+            aria-hidden={!isProjectsActive}
+            className="projects-page-shell"
+          >
+            <ProjectsSection projects={projects} isActive={isProjectsActive} />
+          </div>
         </section>
       </div>
+
+      <VisitorReconModal open={isReconOpen} onClose={handleCloseRecon} />
     </main>
   );
 }

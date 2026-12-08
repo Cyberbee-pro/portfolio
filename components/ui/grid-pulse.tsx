@@ -21,6 +21,10 @@ export type GridPulseProps = Omit<
    * the grid's parent container.
    */
   avoid?: string;
+  /** Skip the opening full-grid ignition sweep and start directly in steady ambient blobs. */
+  skipIntro?: boolean;
+  /** Pause procedural GridPulse clusters externally when host page is inactive or covered. */
+  paused?: boolean;
 };
 
 const RAMP_TOKENS_DARK = [
@@ -157,12 +161,21 @@ export function GridPulse({
   ambient = 1,
   maxLit,
   avoid = "[data-grid-avoid]",
+  skipIntro = false,
+  paused = false,
   className,
   style,
   ...props
 }: GridPulseProps) {
   const box = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
+  const pausedRef = React.useRef(paused);
+  const syncActivityRef = React.useRef<(() => void) | null>(null);
+
+  React.useEffect(() => {
+    pausedRef.current = paused;
+    syncActivityRef.current?.();
+  }, [paused]);
 
   React.useEffect(() => {
     const el = box.current;
@@ -172,18 +185,37 @@ export function GridPulse({
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const shellHost = el.closest<HTMLElement>("[data-crt-screen-shell]");
-    const nextPageHost = shellHost?.parentElement?.querySelector<HTMLElement>(
+    const skillsHost = el.closest<HTMLElement>("[data-next-page-shell]");
+    const projectsHost = el.closest<HTMLElement>("[data-projects-page-shell]");
+    const scrollHost = el.closest<HTMLElement>(
+      "[data-skills-section], [data-projects-section]",
+    );
+    const nextPageSibling = shellHost?.parentElement?.querySelector<HTMLElement>(
       "[data-next-page-shell]",
     );
-    const isShellActive = () =>
-      (!shellHost || shellHost.dataset.active === "true") &&
-      nextPageHost?.dataset.active !== "true";
+    const isShellActive = () => {
+      if (pausedRef.current || !visible || document.hidden) return false;
+      if (shellHost) {
+        return (
+          shellHost.dataset.active === "true" &&
+          nextPageSibling?.dataset.active !== "true"
+        );
+      }
+      if (skillsHost) {
+        return skillsHost.dataset.active === "true";
+      }
+      if (projectsHost) {
+        return projectsHost.dataset.active === "true";
+      }
+      return true;
+    };
 
     let cols = 1;
     let rows = 1;
     let width = 0;
     let height = 0;
     let clear: DOMRect[] = [];
+    let blocked: DOMRect[] = [];
     let tokens = readGridPulseTokens(el, maxLit);
     let activeRamps = tokens.darkRamps;
     const cells = new Map<string, Cell>();
@@ -204,9 +236,55 @@ export function GridPulse({
 
     const measureText = () => {
       const bounds = el.getBoundingClientRect();
-      const scope = el.parentElement ?? document;
+      const scope =
+        el.closest("[data-skills-section], [data-projects-section]") ??
+        el.parentElement ??
+        document;
       const pad = tokens.pad;
+      const nextBlocked: DOMRect[] = [];
+
       clear = [...scope.querySelectorAll(avoid)].flatMap((node) => {
+        if (node instanceof HTMLElement && node.hasAttribute("data-grid-block")) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            nextBlocked.push(
+              new DOMRect(
+                rect.left - bounds.left,
+                rect.top - bounds.top,
+                rect.width,
+                rect.height,
+              ),
+            );
+            return [
+              new DOMRect(
+                rect.left - bounds.left - pad,
+                rect.top - bounds.top - pad,
+                rect.width + pad * 2,
+                rect.height + pad * 2,
+              ),
+            ];
+          }
+          return [];
+        }
+
+        if (
+          node instanceof HTMLElement &&
+          (node.querySelector("[data-skill-label]") ||
+            node.matches(
+              "[data-skill-label], [data-project-card], [data-projects-header]",
+            ))
+        ) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return [];
+          return [
+            new DOMRect(
+              rect.left - bounds.left - pad,
+              rect.top - bounds.top - pad,
+              rect.width + pad * 2,
+              rect.height + pad * 2,
+            ),
+          ];
+        }
         const range = document.createRange();
         range.selectNodeContents(node);
         const lines = [...range.getClientRects()].filter(
@@ -224,6 +302,19 @@ export function GridPulse({
             ),
         );
       });
+      blocked = nextBlocked;
+    };
+
+    const isCellBlocked = (col: number, row: number) => {
+      if (blocked.length === 0) return false;
+      const x = col * cell + cell / 2;
+      const y = row * cell + cell / 2;
+      for (const r of blocked) {
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          return true;
+        }
+      }
+      return false;
     };
 
     const brightness = (col: number, row: number) => {
@@ -269,6 +360,7 @@ export function GridPulse({
     ) => {
       if (!isShellActive()) return;
       if (col < 0 || row < 0 || col >= cols || row >= rows) return;
+      if (isCellBlocked(col, row)) return;
       if (cells.size >= tokens.ambientMaxActive) return;
 
       const dim = brightness(col, row);
@@ -322,7 +414,7 @@ export function GridPulse({
       if (typeof preferX === "number" && typeof preferY === "number") {
         const baseC = Math.max(0, Math.min(cols - 1, preferX));
         const baseR = Math.max(0, Math.min(rows - 1, preferY));
-        if (brightness(baseC, baseR) >= OPEN_CELL_THRESHOLD) {
+        if (!isCellBlocked(baseC, baseR) && brightness(baseC, baseR) >= OPEN_CELL_THRESHOLD) {
           return { col: baseC, row: baseR };
         }
         for (let step = 2; step <= 8; step += 2) {
@@ -336,17 +428,24 @@ export function GridPulse({
               0,
               Math.min(rows - 1, Math.round(baseR + Math.sin(ang) * step)),
             );
-            if (brightness(c, r) >= OPEN_CELL_THRESHOLD) {
+            if (!isCellBlocked(c, r) && brightness(c, r) >= OPEN_CELL_THRESHOLD) {
               return { col: c, row: r };
             }
           }
         }
       }
 
-      for (let attempt = 0; attempt < 10; attempt++) {
+      for (let attempt = 0; attempt < 16; attempt++) {
         const c = Math.floor(Math.random() * cols);
         const r = Math.floor(Math.random() * rows);
-        if (brightness(c, r) >= OPEN_CELL_THRESHOLD) {
+        if (!isCellBlocked(c, r) && brightness(c, r) >= OPEN_CELL_THRESHOLD) {
+          return { col: c, row: r };
+        }
+      }
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const c = Math.floor(Math.random() * cols);
+        const r = Math.floor(Math.random() * rows);
+        if (!isCellBlocked(c, r)) {
           return { col: c, row: r };
         }
       }
@@ -462,7 +561,10 @@ export function GridPulse({
       if (!pending) pending = requestAnimationFrame(paintPointer);
     };
 
-    let lastScrollY = window.scrollY;
+    const readScrollPos = () =>
+      scrollHost ? scrollHost.scrollTop : window.scrollY;
+
+    let lastScrollY = readScrollPos();
     let lastDepth = 0;
     let scrollAccum = 0;
     let wakePhase = 0.7;
@@ -496,10 +598,10 @@ export function GridPulse({
 
     const onScroll = () => {
       if (!isShellActive()) {
-        lastScrollY = window.scrollY;
+        lastScrollY = readScrollPos();
         return;
       }
-      const nextY = window.scrollY;
+      const nextY = readScrollPos();
       const delta = Math.abs(nextY - lastScrollY);
       lastScrollY = nextY;
       advanceScrollWake(delta);
@@ -557,20 +659,35 @@ export function GridPulse({
       const active = isShellActive();
       if (active && !listenersBound) {
         listenersBound = true;
-        lastScrollY = window.scrollY;
+        lastScrollY = readScrollPos();
         scrollAccum = 0;
         window.addEventListener("pointermove", onMove, { passive: true });
         window.addEventListener("scroll", onScroll, { passive: true });
+        scrollHost?.addEventListener("scroll", onScroll, { passive: true });
         shellHost?.addEventListener("burin:scroll-depth", onBurinDepth);
         measureText();
-        ignitionStart = performance.now();
         lastIgnitionDiag = -1;
-        wake();
-        scheduleAmbient(Math.max(240, tokens.ignitionMs * 0.65));
+        if (skipIntro) {
+          ignitionStart = 0;
+          const seedSpot = findOpenCell();
+          spawnCluster(
+            seedSpot.col,
+            seedSpot.row,
+            tokens.ambientClusterRadius,
+            tokens.ambientDecayMs,
+            true,
+          );
+          scheduleAmbient(Math.max(180, tokens.ambientIntervalMs * 0.45));
+        } else {
+          ignitionStart = performance.now();
+          wake();
+          scheduleAmbient(Math.max(240, tokens.ignitionMs * 0.65));
+        }
       } else if (!active && listenersBound) {
         listenersBound = false;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("scroll", onScroll);
+        scrollHost?.removeEventListener("scroll", onScroll);
         shellHost?.removeEventListener("burin:scroll-depth", onBurinDepth);
         cancelAnimationFrame(frame);
         frame = 0;
@@ -584,6 +701,7 @@ export function GridPulse({
         ctx.clearRect(0, 0, width, height);
       }
     };
+    syncActivityRef.current = syncActivity;
 
     const shellObserver = shellHost
       ? new MutationObserver(syncActivity)
@@ -595,11 +713,26 @@ export function GridPulse({
       });
     }
 
-    const nextPageObserver = nextPageHost
+    const nextPageObserver = nextPageSibling
       ? new MutationObserver(syncActivity)
       : null;
-    if (nextPageHost && nextPageObserver) {
-      nextPageObserver.observe(nextPageHost, {
+    if (nextPageSibling && nextPageObserver) {
+      nextPageObserver.observe(nextPageSibling, {
+        attributes: true,
+        attributeFilter: ["data-active"],
+      });
+    }
+
+    const hostSectionObserver =
+      skillsHost || projectsHost ? new MutationObserver(syncActivity) : null;
+    if (skillsHost && hostSectionObserver) {
+      hostSectionObserver.observe(skillsHost, {
+        attributes: true,
+        attributeFilter: ["data-active"],
+      });
+    }
+    if (projectsHost && hostSectionObserver) {
+      hostSectionObserver.observe(projectsHost, {
         attributes: true,
         attributeFilter: ["data-active"],
       });
@@ -607,8 +740,14 @@ export function GridPulse({
 
     const sight = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? true;
+      syncActivity();
     });
     sight.observe(el);
+
+    const onVisibility = () => {
+      syncActivity();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     const resize = new ResizeObserver(measure);
     resize.observe(el);
@@ -626,6 +765,8 @@ export function GridPulse({
       childList: true,
       subtree: true,
       characterData: true,
+      attributes: true,
+      attributeFilter: ["data-revealed"],
     });
 
     const theme = new MutationObserver(readTheme);
@@ -641,11 +782,14 @@ export function GridPulse({
     syncActivity();
 
     return () => {
+      syncActivityRef.current = null;
       sight.disconnect();
       resize.disconnect();
       copy.disconnect();
       shellObserver?.disconnect();
       nextPageObserver?.disconnect();
+      hostSectionObserver?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       cancelAnimationFrame(recheck);
       theme.disconnect();
       scheme.removeEventListener("change", readTheme);
@@ -655,10 +799,11 @@ export function GridPulse({
       if (listenersBound) {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("scroll", onScroll);
+        scrollHost?.removeEventListener("scroll", onScroll);
         shellHost?.removeEventListener("burin:scroll-depth", onBurinDepth);
       }
     };
-  }, [cell, reach, ambient, maxLit, avoid]);
+  }, [cell, reach, ambient, maxLit, avoid, skipIntro]);
 
   return (
     <div
