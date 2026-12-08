@@ -9,6 +9,19 @@ export interface PublicSkill {
   weight: number;
 }
 
+export interface ProjectItem {
+  id: string;
+  slug: string | null;
+  title: string;
+  description: string;
+  tags: string[];
+  liveUrl: string | null;
+  repoUrl: string | null;
+  imageUrl: string | null;
+  featured: boolean;
+  order: number;
+}
+
 export interface PublicSiteConfig {
   name: string;
   jobTitles: string[];
@@ -17,6 +30,7 @@ export interface PublicSiteConfig {
   bioSummary: string;
   pfpUrl: string | null;
   resumeUrl: string | null;
+  projects?: ProjectItem[];
 }
 
 export type ConfigFailureReason =
@@ -35,7 +49,7 @@ export type PublicSiteConfigResult =
  */
 function resolveApiEndpoint(
   rawTruthSource: string | undefined,
-  resource: "config" | "skills"
+  resource: "config" | "skills" | "projects"
 ): { endpoint: string | null; reason?: "missing_truth_source" | "invalid_truth_source" } {
   const trimmed = rawTruthSource?.trim();
   if (!trimmed) {
@@ -49,8 +63,12 @@ function resolveApiEndpoint(
     }
 
     const cleanPath = parsed.pathname.replace(/\/+$/, "");
-    if (cleanPath.endsWith("/api/v1/config") || cleanPath.endsWith("/api/v1/skills")) {
-      parsed.pathname = cleanPath.replace(/\/(config|skills)$/, `/${resource}`);
+    if (
+      cleanPath.endsWith("/api/v1/config") ||
+      cleanPath.endsWith("/api/v1/skills") ||
+      cleanPath.endsWith("/api/v1/projects")
+    ) {
+      parsed.pathname = cleanPath.replace(/\/(config|skills|projects)$/, `/${resource}`);
     } else if (cleanPath.endsWith("/api/v1")) {
       parsed.pathname = `${cleanPath}/${resource}`;
     } else {
@@ -71,14 +89,111 @@ function asNonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function asSafeHttpUrl(value: unknown): string | null {
+  const raw = asNonEmptyString(value);
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
   }
   return value
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
+    .map((item) => {
+      if (typeof item === "string") return item.trim();
+      if (typeof item === "object" && item !== null) {
+        const obj = item as Record<string, unknown>;
+        return asNonEmptyString(obj.name) ?? asNonEmptyString(obj.title) ?? "";
+      }
+      return "";
+    })
     .filter((item) => item.length > 0);
+}
+
+function parseProjectEntries(value: unknown): ProjectItem[] {
+  const list = Array.isArray(value)
+    ? value
+    : typeof value === "object" && value !== null
+      ? ((value as Record<string, unknown>).projects ??
+        (value as Record<string, unknown>).items)
+      : null;
+  if (!Array.isArray(list)) {
+    return [];
+  }
+
+  const parsed: ProjectItem[] = [];
+  list.forEach((entry, index) => {
+    if (typeof entry !== "object" || entry === null) return;
+    const item = entry as Record<string, unknown>;
+    const title = asNonEmptyString(item.title) ?? asNonEmptyString(item.name);
+    if (!title) return;
+
+    const slug = asNonEmptyString(item.slug);
+    const id =
+      asNonEmptyString(item._id) ??
+      asNonEmptyString(item.id) ??
+      slug ??
+      `${title}-${index}`;
+    const description =
+      asNonEmptyString(item.description) ??
+      asNonEmptyString(item.summary) ??
+      asNonEmptyString(item.subtitle) ??
+      "";
+    const tags = asStringArray(
+      item.tags ?? item.techStack ?? item.stack ?? item.skills ?? item.technologies
+    );
+    const liveUrl =
+      asSafeHttpUrl(item.liveUrl) ??
+      asSafeHttpUrl(item.demoUrl) ??
+      asSafeHttpUrl(item.url) ??
+      asSafeHttpUrl(item.homepageUrl);
+    const repoUrl =
+      asSafeHttpUrl(item.repoUrl) ??
+      asSafeHttpUrl(item.githubUrl) ??
+      asSafeHttpUrl(item.sourceUrl) ??
+      asSafeHttpUrl(item.repositoryUrl);
+    const imageUrl =
+      asSafeHttpUrl(item.imageUrl) ??
+      asSafeHttpUrl(item.thumbnailUrl) ??
+      asSafeHttpUrl(item.coverUrl) ??
+      asSafeHttpUrl(item.previewUrl);
+    const featured = item.featured === true;
+    const order =
+      typeof item.order === "number" && Number.isFinite(item.order)
+        ? item.order
+        : typeof item.weight === "number" && Number.isFinite(item.weight)
+          ? -item.weight
+          : index;
+
+    parsed.push({
+      id,
+      slug,
+      title,
+      description,
+      tags,
+      liveUrl,
+      repoUrl,
+      imageUrl,
+      featured,
+      order,
+    });
+  });
+
+  parsed.sort((a, b) => {
+    if (a.featured !== b.featured) return a.featured ? -1 : 1;
+    if (a.order !== b.order) return a.order - b.order;
+    return a.title.localeCompare(b.title);
+  });
+
+  return parsed;
 }
 
 function parseSkillEntries(value: unknown): PublicSkill[] {
@@ -207,6 +322,7 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
         bioSummary: asNonEmptyString(data.bioSummary) ?? "",
         pfpUrl: asNonEmptyString(data.pfpUrl),
         resumeUrl: asNonEmptyString(data.resumeUrl),
+        projects: parseProjectEntries(data.projects),
       },
     };
   } catch {
@@ -214,18 +330,17 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
   }
 }
 
-/**
- * Reads structured skills from TRUTH_SOURCE (about-core GET /api/v1/skills).
- * Returns [] if unpopulated or unavailable so no hardcoded fallback skills leak.
- */
-export async function getPublicSkills(): Promise<PublicSkill[]> {
+async function fetchTruthResource<T>(
+  resource: "skills" | "projects",
+  parser: (data: unknown) => T[]
+): Promise<T[]> {
   if (typeof window !== "undefined") {
-    throw new Error("getPublicSkills must only run on the server");
+    throw new Error(`getPublic${resource} must only run on the server`);
   }
 
   await connection();
 
-  const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, "skills");
+  const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, resource);
   if (!resolved.endpoint) {
     return [];
   }
@@ -255,8 +370,24 @@ export async function getPublicSkills(): Promise<PublicSkill[]> {
       return [];
     }
 
-    return parseSkillEntries(payload.data);
+    return parser(payload.data);
   } catch {
     return [];
   }
+}
+
+/**
+ * Reads structured skills from TRUTH_SOURCE (about-core GET /api/v1/skills).
+ * Returns [] if unpopulated or unavailable so no hardcoded fallback skills leak.
+ */
+export async function getPublicSkills(): Promise<PublicSkill[]> {
+  return fetchTruthResource("skills", parseSkillEntries);
+}
+
+/**
+ * Reads curated projects from TRUTH_SOURCE (about-core GET /api/v1/projects).
+ * Returns [] when empty or unavailable so zero placeholder projects are invented.
+ */
+export async function getPublicProjects(): Promise<ProjectItem[]> {
+  return fetchTruthResource("projects", parseProjectEntries);
 }

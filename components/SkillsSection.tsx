@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 export interface SkillsSectionProps {
   skills: PublicSkill[];
   isActive: boolean;
+  /** True while Page 2 is actively exiting toward Page 3 (triggers reverse exit + resets rain). */
+  isExiting?: boolean;
   /** True while Page 3 bottom-to-top wipe covers Page 2, pausing background loops. */
   isCoveredByProjectsWipe?: boolean;
   className?: string;
@@ -90,6 +92,7 @@ function groupSkills(skills: PublicSkill[]): SkillGroup[] {
 export function SkillsSection({
   skills,
   isActive,
+  isExiting = false,
   isCoveredByProjectsWipe = false,
   className,
 }: SkillsSectionProps) {
@@ -98,10 +101,15 @@ export function SkillsSection({
   const hasEnteredRef = useRef(false);
   const [rainFinished, setRainFinished] = useState(false);
   const [prevActive, setPrevActive] = useState(isActive);
-  const effectiveActive = isActive && !isCoveredByProjectsWipe;
+  const [prevExiting, setPrevExiting] = useState(isExiting);
+  const effectiveActive = isActive && !isExiting && !isCoveredByProjectsWipe;
 
   if (isActive !== prevActive) {
     setPrevActive(isActive);
+    setRainFinished(false);
+  }
+  if (isExiting !== prevExiting) {
+    setPrevExiting(isExiting);
     setRainFinished(false);
   }
 
@@ -113,7 +121,7 @@ export function SkillsSection({
 
   // Fallback guard so labels still reveal if background tab throttling pauses rAF mid-rain
   useEffect(() => {
-    if (!isActive || rainFinished) return;
+    if (!effectiveActive || rainFinished) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const styles = getComputedStyle(document.documentElement);
@@ -138,7 +146,7 @@ export function SkillsSection({
     }, rainDurationMs + rainStaggerMs + postRainDelayMs);
 
     return () => window.clearTimeout(timer);
-  }, [isActive, rainFinished]);
+  }, [effectiveActive, rainFinished]);
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -171,8 +179,8 @@ export function SkillsSection({
     revealTlRef.current = null;
 
     if (reduced) {
-      hasEnteredRef.current = isActive;
-      setRevealed(isActive);
+      hasEnteredRef.current = effectiveActive;
+      setRevealed(effectiveActive);
       clearInline();
       return;
     }
@@ -183,6 +191,52 @@ export function SkillsSection({
       clearInline();
       stageEl.scrollTop = 0;
       return;
+    }
+
+    if (isExiting) {
+      const wasEntered = hasEnteredRef.current;
+      hasEnteredRef.current = false;
+      if (!wasEntered) {
+        setRevealed(false);
+        clearInline();
+        return;
+      }
+
+      const styles = getComputedStyle(document.documentElement);
+      const ease = cubicBezier(
+        readCssFloat(styles, "--ease-mechanical-p1", 0.23),
+        readCssFloat(styles, "--ease-mechanical-p2", 1),
+        readCssFloat(styles, "--ease-mechanical-p3", 0.32),
+        readCssFloat(styles, "--ease-mechanical-p4", 1),
+      );
+      const enterY = readCssFloat(styles, "--skill-enter-y", 20);
+      const exitMs = Math.round(readCssFloat(styles, "--skill-enter-ms", 340) * 0.55);
+
+      const tl = createTimeline({
+        defaults: { ease },
+        onComplete: () => {
+          if (hasEnteredRef.current) return;
+          setRevealed(false);
+          clearInline();
+        },
+      });
+      for (const el of targets) {
+        el.style.pointerEvents = "none";
+        tl.add(
+          el,
+          {
+            translateY: [0, enterY],
+            opacity: [1, 0],
+            duration: exitMs,
+          },
+          0,
+        );
+      }
+      revealTlRef.current = tl;
+      return () => {
+        revealTlRef.current?.cancel();
+        revealTlRef.current = null;
+      };
     }
 
     if (!rainFinished) {
@@ -242,7 +296,7 @@ export function SkillsSection({
       revealTlRef.current?.cancel();
       revealTlRef.current = null;
     };
-  }, [isActive, rainFinished, groups]);
+  }, [effectiveActive, isActive, isExiting, rainFinished, groups]);
 
   return (
     <div
@@ -251,13 +305,14 @@ export function SkillsSection({
       className={cn("skills-stage", className)}
     >
       <div className="relative min-h-full w-full">
-        <GridPulse paused={!effectiveActive} />
+        <GridPulse skipIntro paused={!effectiveActive} />
 
-        <PixelSkillsBanner
-          paused={!effectiveActive}
-          onRainComplete={handleRainComplete}
-          className="relative z-10"
-        />
+        <div data-grid-avoid data-grid-block className="relative z-10">
+          <PixelSkillsBanner
+            paused={!effectiveActive}
+            onRainComplete={handleRainComplete}
+          />
+        </div>
 
         <div className="relative z-10 mx-auto w-full max-w-[var(--skills-section-max-w)] px-[var(--stage-inset)] pt-[var(--skills-top-gap)] pb-[var(--frame-pad)]">
           {skills.length === 0 ? (

@@ -21,6 +21,8 @@ export type GridPulseProps = Omit<
    * the grid's parent container.
    */
   avoid?: string;
+  /** Skip the opening full-grid ignition sweep and start directly in steady ambient blobs. */
+  skipIntro?: boolean;
   /** Pause procedural GridPulse clusters externally when host page is inactive or covered. */
   paused?: boolean;
 };
@@ -159,6 +161,7 @@ export function GridPulse({
   ambient = 1,
   maxLit,
   avoid = "[data-grid-avoid]",
+  skipIntro = false,
   paused = false,
   className,
   style,
@@ -212,6 +215,7 @@ export function GridPulse({
     let width = 0;
     let height = 0;
     let clear: DOMRect[] = [];
+    let blocked: DOMRect[] = [];
     let tokens = readGridPulseTokens(el, maxLit);
     let activeRamps = tokens.darkRamps;
     const cells = new Map<string, Cell>();
@@ -232,13 +236,43 @@ export function GridPulse({
 
     const measureText = () => {
       const bounds = el.getBoundingClientRect();
-      const scope = el.parentElement ?? document;
+      const scope =
+        el.closest("[data-skills-section], [data-projects-section]") ??
+        el.parentElement ??
+        document;
       const pad = tokens.pad;
+      const nextBlocked: DOMRect[] = [];
+
       clear = [...scope.querySelectorAll(avoid)].flatMap((node) => {
+        if (node instanceof HTMLElement && node.hasAttribute("data-grid-block")) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            nextBlocked.push(
+              new DOMRect(
+                rect.left - bounds.left,
+                rect.top - bounds.top,
+                rect.width,
+                rect.height,
+              ),
+            );
+            return [
+              new DOMRect(
+                rect.left - bounds.left - pad,
+                rect.top - bounds.top - pad,
+                rect.width + pad * 2,
+                rect.height + pad * 2,
+              ),
+            ];
+          }
+          return [];
+        }
+
         if (
           node instanceof HTMLElement &&
           (node.querySelector("[data-skill-label]") ||
-            node.matches("[data-skill-label], [data-project-card]"))
+            node.matches(
+              "[data-skill-label], [data-project-card], [data-projects-header]",
+            ))
         ) {
           const rect = node.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return [];
@@ -268,6 +302,19 @@ export function GridPulse({
             ),
         );
       });
+      blocked = nextBlocked;
+    };
+
+    const isCellBlocked = (col: number, row: number) => {
+      if (blocked.length === 0) return false;
+      const x = col * cell + cell / 2;
+      const y = row * cell + cell / 2;
+      for (const r of blocked) {
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          return true;
+        }
+      }
+      return false;
     };
 
     const brightness = (col: number, row: number) => {
@@ -313,6 +360,7 @@ export function GridPulse({
     ) => {
       if (!isShellActive()) return;
       if (col < 0 || row < 0 || col >= cols || row >= rows) return;
+      if (isCellBlocked(col, row)) return;
       if (cells.size >= tokens.ambientMaxActive) return;
 
       const dim = brightness(col, row);
@@ -366,7 +414,7 @@ export function GridPulse({
       if (typeof preferX === "number" && typeof preferY === "number") {
         const baseC = Math.max(0, Math.min(cols - 1, preferX));
         const baseR = Math.max(0, Math.min(rows - 1, preferY));
-        if (brightness(baseC, baseR) >= OPEN_CELL_THRESHOLD) {
+        if (!isCellBlocked(baseC, baseR) && brightness(baseC, baseR) >= OPEN_CELL_THRESHOLD) {
           return { col: baseC, row: baseR };
         }
         for (let step = 2; step <= 8; step += 2) {
@@ -380,17 +428,24 @@ export function GridPulse({
               0,
               Math.min(rows - 1, Math.round(baseR + Math.sin(ang) * step)),
             );
-            if (brightness(c, r) >= OPEN_CELL_THRESHOLD) {
+            if (!isCellBlocked(c, r) && brightness(c, r) >= OPEN_CELL_THRESHOLD) {
               return { col: c, row: r };
             }
           }
         }
       }
 
-      for (let attempt = 0; attempt < 10; attempt++) {
+      for (let attempt = 0; attempt < 16; attempt++) {
         const c = Math.floor(Math.random() * cols);
         const r = Math.floor(Math.random() * rows);
-        if (brightness(c, r) >= OPEN_CELL_THRESHOLD) {
+        if (!isCellBlocked(c, r) && brightness(c, r) >= OPEN_CELL_THRESHOLD) {
+          return { col: c, row: r };
+        }
+      }
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const c = Math.floor(Math.random() * cols);
+        const r = Math.floor(Math.random() * rows);
+        if (!isCellBlocked(c, r)) {
           return { col: c, row: r };
         }
       }
@@ -611,10 +666,23 @@ export function GridPulse({
         scrollHost?.addEventListener("scroll", onScroll, { passive: true });
         shellHost?.addEventListener("burin:scroll-depth", onBurinDepth);
         measureText();
-        ignitionStart = performance.now();
         lastIgnitionDiag = -1;
-        wake();
-        scheduleAmbient(Math.max(240, tokens.ignitionMs * 0.65));
+        if (skipIntro) {
+          ignitionStart = 0;
+          const seedSpot = findOpenCell();
+          spawnCluster(
+            seedSpot.col,
+            seedSpot.row,
+            tokens.ambientClusterRadius,
+            tokens.ambientDecayMs,
+            true,
+          );
+          scheduleAmbient(Math.max(180, tokens.ambientIntervalMs * 0.45));
+        } else {
+          ignitionStart = performance.now();
+          wake();
+          scheduleAmbient(Math.max(240, tokens.ignitionMs * 0.65));
+        }
       } else if (!active && listenersBound) {
         listenersBound = false;
         window.removeEventListener("pointermove", onMove);
@@ -735,7 +803,7 @@ export function GridPulse({
         shellHost?.removeEventListener("burin:scroll-depth", onBurinDepth);
       }
     };
-  }, [cell, reach, ambient, maxLit, avoid]);
+  }, [cell, reach, ambient, maxLit, avoid, skipIntro]);
 
   return (
     <div
