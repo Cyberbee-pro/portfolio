@@ -510,6 +510,12 @@ export function CrtMonitorStage({
     }
 
     const screenStepInterval = coarsePointer ? 33 : 24;
+    const transformEpsilon = 1e-4;
+    let lastBroadcastRotX = 0;
+    let lastBroadcastRotY = 0;
+    let lastBroadcastVel = 0;
+    let lastBroadcastScroll = 0;
+    let lastBroadcastTime = 0;
 
     const applySceneFrame = () => {
       if (
@@ -558,6 +564,50 @@ export function CrtMonitorStage({
       camera.position.copy(currentCamPos);
       camera.lookAt(currentLookAt);
       renderer.render(scene, camera);
+
+      const maxPitchTilt = maxHoverTilt * 0.56;
+      const normRotY =
+        maxHoverTilt > 0
+          ? THREE.MathUtils.clamp(hoverGroup.rotation.y / maxHoverTilt, -1, 1)
+          : 0;
+      const normRotX =
+        maxPitchTilt > 0
+          ? THREE.MathUtils.clamp(hoverGroup.rotation.x / maxPitchTilt, -1, 1)
+          : 0;
+      const now = performance.now();
+      const dtSec =
+        lastBroadcastTime > 0
+          ? Math.max(1 / 240, (now - lastBroadcastTime) / 1000)
+          : 1 / 60;
+      const rawVel =
+        Math.hypot(normRotX - lastBroadcastRotX, normRotY - lastBroadcastRotY) /
+        dtSec;
+      const velocity = reducedMotion
+        ? 0
+        : THREE.MathUtils.clamp(rawVel * 0.15, 0, 1);
+
+      if (
+        Math.abs(normRotX - lastBroadcastRotX) > transformEpsilon ||
+        Math.abs(normRotY - lastBroadcastRotY) > transformEpsilon ||
+        Math.abs(velocity - lastBroadcastVel) > transformEpsilon ||
+        Math.abs(p - lastBroadcastScroll) > transformEpsilon
+      ) {
+        lastBroadcastRotX = normRotX;
+        lastBroadcastRotY = normRotY;
+        lastBroadcastVel = velocity;
+        lastBroadcastScroll = p;
+        window.dispatchEvent(
+          new CustomEvent("crt:transform", {
+            detail: {
+              rotX: normRotX,
+              rotY: normRotY,
+              velocity,
+              scroll: p,
+            },
+          })
+        );
+      }
+      lastBroadcastTime = now;
     };
 
     registerScrollRendererRef.current?.(() => {

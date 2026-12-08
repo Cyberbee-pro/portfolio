@@ -5,13 +5,14 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { PublicSiteConfig } from "@/lib/about-core";
-import { DitherBackdrop } from "@/components/DitherBackdrop";
 import { CrtMonitorStage } from "@/components/CrtMonitorStage";
 import { GridPulse } from "@/components/ui/grid-pulse";
+import { HoloMosaic } from "@/components/ui/HoloMosaic";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -40,11 +41,17 @@ export function HeroRevealStage({
   const crtSlotRef = useRef<HTMLDivElement | null>(null);
   const crtWrapperRef = useRef<HTMLDivElement | null>(null);
   const screenShellRef = useRef<HTMLDivElement | null>(null);
+  const pageWipeRef = useRef<HTMLDivElement | null>(null);
+  const nextPageShellRef = useRef<HTMLDivElement | null>(null);
 
   const targetProgressRef = useRef(0);
   const isCompiledRef = useRef(false);
   const hasExpandedRef = useRef(false);
   const timelineRef = useRef<Timeline | null>(null);
+
+  const [heroRevealed, setHeroRevealed] = useState(false);
+  const [isScreenActive, setIsScreenActive] = useState(false);
+  const isScreenActiveRef = useRef(false);
 
   const scrollProgressRef = useRef(0);
   const scrollRenderCbRef = useRef<(() => void) | null>(null);
@@ -58,6 +65,7 @@ export function HeroRevealStage({
       return;
     }
     hasExpandedRef.current = true;
+    setHeroRevealed(true);
 
     const runnerEl = runnerRef.current;
     const frameEl = frameRef.current;
@@ -255,8 +263,17 @@ export function HeroRevealStage({
     const runwayEl = runwayRef.current;
     const copyGroupEl = copyGroupRef.current;
     const screenShellEl = screenShellRef.current;
+    const pageWipeEl = pageWipeRef.current;
+    const nextPageShellEl = nextPageShellRef.current;
     const frameEl = frameRef.current;
-    if (!runwayEl || !copyGroupEl || !screenShellEl || !frameEl) {
+    if (
+      !runwayEl ||
+      !copyGroupEl ||
+      !screenShellEl ||
+      !pageWipeEl ||
+      !nextPageShellEl ||
+      !frameEl
+    ) {
       return;
     }
 
@@ -264,10 +281,32 @@ export function HeroRevealStage({
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
+    const rootStyles = getComputedStyle(document.documentElement);
+    const parseCssMs = (token: string) => {
+      const raw = rootStyles.getPropertyValue(token).trim();
+      const value = Number.parseFloat(raw);
+      if (!Number.isFinite(value)) return 0;
+      return raw.endsWith("ms") ? value : raw.endsWith("s") ? value * 1000 : value;
+    };
+    const wipeTotalMs = reducedMotion
+      ? 0
+      : parseCssMs("--page-wipe-lead-delay-ms") +
+        parseCssMs("--page-wipe-delay-ms") +
+        parseCssMs("--page-wipe-ms");
+
     let targetScroll = 0;
     let smoothedScroll = 0;
     let scrollRafId: number | null = null;
     let isRunwayInView = true;
+    let isWipeTriggered = false;
+    let nextPageTimerId: number | null = null;
+
+    const clearNextPageTimer = () => {
+      if (nextPageTimerId !== null) {
+        window.clearTimeout(nextPageTimerId);
+        nextPageTimerId = null;
+      }
+    };
 
     const computeScrollProgress = () => {
       const rect = runwayEl.getBoundingClientRect();
@@ -276,8 +315,9 @@ export function HeroRevealStage({
     };
 
     const applyScrollProgress = (p: number) => {
-      const entryProgress = Math.min(1, Math.max(0, p / 0.68));
-      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.72) / 0.28));
+      const entryProgress = Math.min(1, Math.max(0, p / 0.5));
+      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.54) / 0.18));
+      const nextPageProgress = Math.min(1, Math.max(0, (p - 0.8) / 0.2));
       scrollProgressRef.current = entryProgress;
 
       const exitT = Math.min(1, Math.max(0, entryProgress / 0.45));
@@ -292,12 +332,57 @@ export function HeroRevealStage({
         ? Math.min(1, Math.max(0, (entryProgress - 0.5) / 0.35))
         : Math.min(1, Math.max(0, (entryProgress - 0.78) / 0.22));
       const isShellActive = entryProgress >= 0.85;
+      if (isShellActive !== isScreenActiveRef.current) {
+        isScreenActiveRef.current = isShellActive;
+        setIsScreenActive(isShellActive);
+      }
+      const isExitingToNext = nextPageProgress >= 0.25;
+      const activeStart = 0.5 * 0.85;
+      const depthSpan = Math.max(0.01, 0.8 - activeStart);
+      const depthProgress = isShellActive
+        ? Math.min(1, Math.max(0, (p - activeStart) / depthSpan))
+        : 0;
+
       screenShellEl.style.opacity = String(shellT);
-      screenShellEl.style.pointerEvents = isShellActive ? "auto" : "none";
+      screenShellEl.style.pointerEvents =
+        isShellActive && !isExitingToNext ? "auto" : "none";
       screenShellEl.dataset.active = isShellActive ? "true" : "false";
+      screenShellEl.dataset.exiting = isExitingToNext ? "true" : "false";
       screenShellEl.dataset.bioSwap = bioSwapProgress.toFixed(4);
       screenShellEl.dataset.bioSwapped =
         bioSwapProgress >= 0.45 ? "true" : "false";
+      screenShellEl.dataset.nextPage = nextPageProgress.toFixed(4);
+      screenShellEl.dataset.depth = depthProgress.toFixed(4);
+      screenShellEl.dispatchEvent(
+        new CustomEvent("burin:scroll-depth", {
+          detail: { depth: depthProgress, active: isShellActive },
+        })
+      );
+
+      pageWipeEl.dataset.wipeActive = isExitingToNext ? "true" : "false";
+      pageWipeEl.dataset.progress = nextPageProgress.toFixed(4);
+
+      if (isExitingToNext !== isWipeTriggered) {
+        isWipeTriggered = isExitingToNext;
+        clearNextPageTimer();
+
+        if (isExitingToNext) {
+          if (wipeTotalMs <= 0) {
+            nextPageShellEl.dataset.active = "true";
+            nextPageShellEl.style.pointerEvents = "auto";
+          } else {
+            nextPageTimerId = window.setTimeout(() => {
+              nextPageTimerId = null;
+              if (!isWipeTriggered) return;
+              nextPageShellEl.dataset.active = "true";
+              nextPageShellEl.style.pointerEvents = "auto";
+            }, wipeTotalMs);
+          }
+        } else {
+          nextPageShellEl.dataset.active = "false";
+          nextPageShellEl.style.pointerEvents = "none";
+        }
+      }
 
       scrollRenderCbRef.current?.();
     };
@@ -375,6 +460,7 @@ export function HeroRevealStage({
 
     return () => {
       stopScrollLoop();
+      clearNextPageTimer();
       window.removeEventListener("scroll", syncScrollTarget);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
@@ -424,7 +510,35 @@ export function HeroRevealStage({
             data-hero-frame
             className="dither-stage relative flex min-h-[calc(100dvh-2*var(--stage-inset))] w-full items-center border border-[var(--border-hairline)] p-[var(--frame-pad)]"
           >
-            <DitherBackdrop />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-0"
+            >
+              <HoloMosaic
+                spectrum="cool"
+                tileSize={1}
+                gap={0.08}
+                scatter={0.3}
+                tilt={0.35}
+                saturation={0.52}
+                intensity={1.25}
+                ripple={0.6}
+                glitter={0.85}
+                sheen={0.8}
+                grain={0.08}
+                speed={0.2}
+                intro={true}
+                mouseInteraction={true}
+                flipOnClick={true}
+                bevel={0.31}
+                bands={0.9}
+                variation={12}
+                paused={!heroRevealed || isScreenActive}
+                data-holo-paused={
+                  !heroRevealed || isScreenActive ? "true" : "false"
+                }
+              />
+            </div>
 
             <div className="welcome-split relative z-10">
               <div ref={copyGroupRef} className="flex flex-col items-start">
@@ -479,7 +593,10 @@ export function HeroRevealStage({
             ref={screenShellRef}
             data-crt-screen-shell
             data-active="false"
+            data-exiting="false"
             data-bio-swapped="false"
+            data-next-page="0"
+            data-depth="0"
             aria-label="CRT viewport"
             className="crt-screen-shell"
           >
@@ -488,6 +605,27 @@ export function HeroRevealStage({
               <div className="relative z-10 h-full w-full">{children}</div>
             )}
           </div>
+
+          {/* // this is art */}
+          <div
+            ref={pageWipeRef}
+            data-page-wipe-stage
+            data-wipe-active="false"
+            data-progress="0"
+            aria-hidden="true"
+            className="page-wipe-stage"
+          >
+            <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
+            <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
+          </div>
+
+          <div
+            ref={nextPageShellRef}
+            data-next-page-shell
+            data-active="false"
+            aria-label="Next section"
+            className="next-page-shell"
+          />
         </section>
       </div>
     </main>

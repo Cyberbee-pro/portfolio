@@ -18,6 +18,16 @@
   --dither-dot-4: rgba(218, 218, 218, 0.58);
   --dither-fallback-dot: rgba(218, 218, 218, 0.14);
 
+  /* HoloMosaic WebGL2 backdrop & CRT-coupled parallax tokens */
+  --holo-color: #120f17;
+  --holo-metal-color: #e8ebf1;
+  --holo-probe-fallback: #000000;
+  --holo-overscan-scale: 1.1;
+  --holo-parallax-x: 18px;
+  --holo-parallax-y: 14px;
+  --holo-scroll-zoom-delta: 0.12;
+  --holo-crt-light-gain: 0.42;
+
   /* Three.js CRT lighting & scroll camera tokens */
   --crt-key-light: #fff6fa;
   --crt-fill-light: #c8b8c2;
@@ -45,6 +55,7 @@
   --burin-split-gap: 1.25rem;
   --burin-stack-gap: 1.25rem;
   --burin-stage-size: min(76vw, 22rem, 31dvh);
+  --burin-circle-clip-closed: circle(0% at 50% 50%);
   --burin-circle-clip: circle(50% at 50% 50%);
   --burin-bio-size: clamp(1.0625rem, 1.45vw, 1.45rem);
   --burin-job-size: calc(var(--burin-bio-size) * var(--phi));
@@ -74,7 +85,14 @@
   --glyph-cell: 15;
 
   /* Scroll runway */
-  --scroll-runway-height: 360dvh;
+  --scroll-runway-height: 460dvh;
+
+  /* Bottom-to-top dual-layer page wipe & blank next-page shell tokens */
+  --page-wipe-lead-delay-ms: 90ms;
+  --page-wipe-ms: 380ms;
+  --page-wipe-delay-ms: 90ms;
+  --page-wipe-z: 25;
+  --next-page-z: 30;
 
   /* Radii & compact hard-edge offset shadow (0px blur) */
   --radius-sharp: 0px;
@@ -110,8 +128,35 @@
   --error-body-size: 1rem;
   --error-gap: 0.875rem;
 
-  /* Motion */
+  /* Motion & BurinHatch choreography tokens */
   --ease-mechanical: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-mechanical-p1: 0.23;
+  --ease-mechanical-p2: 1;
+  --ease-mechanical-p3: 0.32;
+  --ease-mechanical-p4: 1;
+  --burin-enter-card-ms: 280;
+  --burin-enter-layer-delay-ms: 90;
+  --burin-enter-stack-stagger-ms: 80;
+  --burin-enter-job-stagger-ms: 45;
+  --burin-enter-sphere-ms: 380;
+  --burin-swap-out-ms: 220;
+  --burin-swap-pink-delay-ms: 90;
+  --burin-swap-in-ms: 280;
+  --burin-recoil-ms: 260;
+  --burin-pink-disc-ms: 260;
+  --burin-pink-disc-scale: 0.06;
+  --burin-iris-delay-ms: 110;
+  --burin-iris-ms: 420;
+  --burin-eclipse-delay-ms: 140;
+  --burin-light-sweep-ms: 720;
+  --burin-spin-surge: 4.5;
+  --burin-job-glide-x: -14;
+  --burin-recoil-x: -6;
+  --burin-pfp-enter-scale: 1.32;
+  --burin-enter-card-scale-y: 0.92;
+  --burin-drift-px: 14;
+  --card-hover-shift: -4px;
+  --card-hover-ms: 160ms;
 }
 
 @media (min-width: 640px) {
@@ -226,6 +271,27 @@ body {
   padding: var(--burin-card-pad-y) var(--burin-card-pad-x);
 }
 
+.burin-circle-pink {
+  position: absolute;
+  top: calc(12% + var(--shadow-offset-y));
+  left: calc(12% + var(--shadow-offset-x));
+  width: 76%;
+  height: 76%;
+  background-color: var(--accent-pink);
+  border-radius: var(--radius-circle);
+  transform-origin: center center;
+}
+
+.burin-press-black {
+  transition: transform var(--card-hover-ms) var(--ease-mechanical);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .burin-press-card:hover .burin-press-black {
+    transform: translate3d(var(--card-hover-shift), var(--card-hover-shift), 0);
+  }
+}
+
 /* Centered 0% -> 100% loader runner */
 .loader-runner {
   position: fixed;
@@ -272,7 +338,21 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--stage-inset);
+  padding: 0;
+}
+
+.hero-frame {
+  position: relative;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  border-radius: var(--radius-sharp);
+  overflow: clip;
 }
 
 .crt-stage-overlay {
@@ -290,6 +370,61 @@ body {
   background-color: var(--color-background);
   opacity: 0;
   pointer-events: none;
+}
+
+/* Bottom-to-top dual-layer pink-then-black transition & blank next-page stage */
+.page-wipe-stage {
+  position: absolute;
+  inset: 0;
+  z-index: var(--page-wipe-z);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.page-wipe-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: bottom center;
+  transform: scaleY(0);
+}
+
+.page-wipe-pink {
+  z-index: 1;
+  background-color: var(--accent-pink);
+  transition: transform var(--page-wipe-ms) var(--ease-mechanical)
+    var(--page-wipe-delay-ms);
+}
+
+.page-wipe-black {
+  z-index: 2;
+  background-color: var(--bg-canvas);
+  transition: transform var(--page-wipe-ms) var(--ease-mechanical) 0ms;
+}
+
+[data-page-wipe-stage][data-wipe-active="true"] .page-wipe-pink {
+  transform: scaleY(1);
+  transition-delay: var(--page-wipe-lead-delay-ms);
+}
+
+[data-page-wipe-stage][data-wipe-active="true"] .page-wipe-black {
+  transform: scaleY(1);
+  transition-delay: calc(
+    var(--page-wipe-lead-delay-ms) + var(--page-wipe-delay-ms)
+  );
+}
+
+.next-page-shell {
+  position: absolute;
+  inset: 0;
+  z-index: var(--next-page-z);
+  background-color: var(--bg-canvas);
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-next-page-shell][data-active="true"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* GPU-composited initial states before Anime.js reveal runs (no clip-path over canvas) */
@@ -319,13 +454,57 @@ body {
   transform: scale(0.96);
 }
 
+[data-burin-pink] {
+  transform: scaleX(0);
+  opacity: 0.01;
+}
+
+[data-burin-black] {
+  transform: scaleX(0) scaleY(var(--burin-enter-card-scale-y));
+  opacity: 0.01;
+}
+
+[data-burin-job-item] {
+  opacity: 0;
+  transform: translate3d(calc(var(--burin-job-glide-x) * 1px), 0, 0);
+}
+
+[data-burin-circle-pink] {
+  opacity: 0;
+  transform: scale(var(--burin-pink-disc-scale));
+}
+
+[data-burin-circle-stage] {
+  opacity: 0;
+  clip-path: var(--burin-circle-clip-closed);
+}
+
+[data-burin-pfp-img] {
+  opacity: 0;
+  transform: scale(var(--burin-pfp-enter-scale));
+}
+
 [data-hero-frame][data-revealed="true"],
 [data-hero-pink-layer][data-revealed="true"],
 [data-hero-black-layer][data-revealed="true"],
 [data-hero-prompt][data-revealed="true"],
-[data-crt-stage][data-revealed="true"] {
+[data-crt-stage][data-revealed="true"],
+[data-burin-pink][data-revealed="true"],
+[data-burin-black][data-revealed="true"],
+[data-burin-job-item][data-revealed="true"],
+[data-burin-circle-pink][data-revealed="true"] {
   transform: none;
   opacity: 1;
+}
+
+[data-burin-circle-stage][data-revealed="true"] {
+  clip-path: var(--burin-circle-clip);
+  opacity: 1;
+}
+
+[data-burin-pfp-img][data-revealed="true"] {
+  transform: none;
+  opacity: var(--burin-pfp-opacity);
 }
 
 [data-loader-runner][data-done="true"] {
@@ -338,9 +517,49 @@ body {
   [data-hero-pink-layer],
   [data-hero-black-layer],
   [data-hero-prompt],
-  [data-crt-stage] {
+  [data-crt-stage],
+  [data-burin-pink],
+  [data-burin-black],
+  [data-burin-job-item],
+  [data-burin-circle-pink] {
     transform: none !important;
     opacity: 1 !important;
+  }
+
+  [data-burin-circle-stage] {
+    transform: none !important;
+    clip-path: var(--burin-circle-clip) !important;
+    opacity: 1 !important;
+  }
+
+  [data-burin-pfp-img] {
+    transform: none !important;
+    opacity: var(--burin-pfp-opacity) !important;
+  }
+
+  .burin-press-black,
+  .burin-press-card:hover .burin-press-black {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  [data-crt-screen-shell][data-exiting="true"] [data-burin-pink],
+  [data-crt-screen-shell][data-exiting="true"] [data-burin-black],
+  [data-crt-screen-shell][data-exiting="true"] [data-burin-job-item],
+  [data-crt-screen-shell][data-exiting="true"] [data-burin-circle-pink],
+  [data-crt-screen-shell][data-exiting="true"] [data-burin-circle-stage],
+  [data-crt-screen-shell][data-exiting="true"] [data-burin-pfp-img] {
+    opacity: 0 !important;
+  }
+
+  [data-page-wipe-stage],
+  .page-wipe-layer {
+    display: none !important;
+    transition: none !important;
+  }
+
+  .holo-mosaic-canvas {
+    transform: none !important;
   }
 
   [data-loader-runner] {
