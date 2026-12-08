@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { getPublicSiteConfig } from "@/lib/about-core";
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
+import { HeroBurinHatch } from "@/components/ui/hero-burin-hatch";
 
 async function PortfolioEntry() {
   const result = await getPublicSiteConfig();
@@ -10,7 +11,11 @@ async function PortfolioEntry() {
     return <ConfigErrorScreen reason={result.reason} />;
   }
 
-  return <HeroRevealStage siteConfig={result.config} />;
+  return (
+    <HeroRevealStage siteConfig={result.config}>
+      <HeroBurinHatch config={result.config} />
+    </HeroRevealStage>
+  );
 }
 
 function EntryShellFallback() {

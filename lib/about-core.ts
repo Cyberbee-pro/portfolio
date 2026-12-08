@@ -4,6 +4,7 @@ export interface PublicSiteConfig {
   name: string;
   jobTitles: string[];
   statusMessage: string;
+  bio: string;
   bioSummary: string;
   pfpUrl: string | null;
   resumeUrl: string | null;
@@ -122,12 +123,16 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
       return { ok: false, reason: "invalid_response" };
     }
 
+    const statusMessage = asNonEmptyString(data.statusMessage) ?? "";
+    const bio = asNonEmptyString(data.bio) ?? statusMessage;
+
     return {
       ok: true,
       config: {
         name,
         jobTitles: asStringArray(data.jobTitles),
-        statusMessage: asNonEmptyString(data.statusMessage) ?? "",
+        statusMessage,
+        bio,
         bioSummary: asNonEmptyString(data.bioSummary) ?? "",
         pfpUrl: asNonEmptyString(data.pfpUrl),
         resumeUrl: asNonEmptyString(data.resumeUrl),

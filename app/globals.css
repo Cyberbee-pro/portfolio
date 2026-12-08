@@ -30,6 +30,43 @@
   --crt-hover-max-tilt: 0.08;
   --crt-screen-emissive-intensity: 0.9;
 
+  /* GridPulse background tokens */
+  --color-background: var(--bg-surface);
+  --color-foreground: var(--ink-primary);
+  --grid-pulse-line: rgba(251, 247, 248, 0.08);
+  --grid-pulse-mask: radial-gradient(
+    ellipse 86% 80% at 50% 50%,
+    #000 48%,
+    transparent 100%
+  );
+
+  /* BurinHatch portfolio stage tokens */
+  --burin-ink: var(--ink-primary);
+  --burin-split-gap: 1.25rem;
+  --burin-stack-gap: 1.25rem;
+  --burin-stage-size: min(76vw, 22rem, 31dvh);
+  --burin-circle-clip: circle(50% at 50% 50%);
+  --burin-bio-size: clamp(1.0625rem, 1.45vw, 1.45rem);
+  --burin-job-size: calc(var(--burin-bio-size) * var(--phi));
+  --burin-name-size: calc(var(--burin-job-size) * var(--phi));
+  --burin-card-pad-x: 1.25rem;
+  --burin-card-pad-y: 0.875rem;
+  --burin-pfp-opacity: 0.46;
+  --burin-pfp-filter: grayscale(100%) contrast(1.18) brightness(0.84);
+  --burin-pfp-mask: radial-gradient(
+    closest-side at 50% 50%,
+    #000 52%,
+    rgba(0, 0, 0, 0.72) 78%,
+    rgba(0, 0, 0, 0.2) 94%,
+    transparent 100%
+  );
+  --burin-pfp-vignette: radial-gradient(
+    closest-side at 50% 50%,
+    transparent 45%,
+    rgba(3, 3, 3, 0.68) 84%,
+    var(--bg-surface) 100%
+  );
+
   /* GlyphSwell CRT interior backdrop tokens */
   --glyph-bg: #07090a;
   --glyph-ink: #9c9297;
@@ -37,10 +74,11 @@
   --glyph-cell: 15;
 
   /* Scroll runway */
-  --scroll-runway-height: 280dvh;
+  --scroll-runway-height: 360dvh;
 
   /* Radii & compact hard-edge offset shadow (0px blur) */
   --radius-sharp: 0px;
+  --radius-circle: 50%;
   --shadow-offset-x: 12px;
   --shadow-offset-y: 12px;
 
@@ -92,6 +130,16 @@
     --frame-pad: 3.5rem;
     --shadow-offset-x: 18px;
     --shadow-offset-y: 18px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --burin-split-gap: 3rem;
+    --burin-stack-gap: 2.25rem;
+    --burin-stage-size: min(38vw, 66dvh);
+    --burin-card-pad-x: var(--card-pad-x);
+    --burin-card-pad-y: var(--card-pad-y);
   }
 }
 
@@ -174,6 +222,10 @@ body {
   transform-origin: left center;
 }
 
+.burin-card-black {
+  padding: var(--burin-card-pad-y) var(--burin-card-pad-x);
+}
+
 /* Centered 0% -> 100% loader runner */
 .loader-runner {
   position: fixed;
@@ -235,7 +287,7 @@ body {
   position: absolute;
   inset: 0;
   z-index: 15;
-  background-color: var(--glyph-bg);
+  background-color: var(--color-background);
   opacity: 0;
   pointer-events: none;
 }

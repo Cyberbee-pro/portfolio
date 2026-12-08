@@ -1,22 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { PublicSiteConfig } from "@/lib/about-core";
 import { DitherBackdrop } from "@/components/DitherBackdrop";
 import { CrtMonitorStage } from "@/components/CrtMonitorStage";
-import { GlyphSwell } from "@/components/ui/glyph-swell";
+import { GridPulse } from "@/components/ui/grid-pulse";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
+  children?: ReactNode;
 }
 
 /**
  * Orchestrates the 0% -> 100% loader expansion, golden-ratio welcome split,
- * sticky scroll runway (0 -> 1) with hero copy exit, square-on CRT camera pan/dolly,
- * and seamless crossfade into the blank CRT viewport shell.
+ * sticky scroll runway (0 -> 1) with hero copy exit, CRT camera dolly,
+ * and crossfade into the active GridPulse + post-scroll CRT interior shell.
  */
-export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
+export function HeroRevealStage({
+  siteConfig,
+  children,
+}: HeroRevealStageProps) {
   const runnerRef = useRef<HTMLDivElement | null>(null);
   const runnerTextRef = useRef<HTMLSpanElement | null>(null);
   const runnerFillRef = useRef<HTMLDivElement | null>(null);
@@ -266,9 +276,11 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
     };
 
     const applyScrollProgress = (p: number) => {
-      scrollProgressRef.current = p;
+      const entryProgress = Math.min(1, Math.max(0, p / 0.68));
+      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.72) / 0.28));
+      scrollProgressRef.current = entryProgress;
 
-      const exitT = Math.min(1, Math.max(0, p / 0.45));
+      const exitT = Math.min(1, Math.max(0, entryProgress / 0.45));
       const easedExit = 1 - Math.pow(1 - exitT, 3);
       copyGroupEl.style.opacity = String(1 - easedExit);
       copyGroupEl.style.transform = reducedMotion
@@ -277,10 +289,15 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
       copyGroupEl.style.pointerEvents = exitT > 0.8 ? "none" : "";
 
       const shellT = reducedMotion
-        ? Math.min(1, Math.max(0, (p - 0.5) / 0.35))
-        : Math.min(1, Math.max(0, (p - 0.78) / 0.22));
+        ? Math.min(1, Math.max(0, (entryProgress - 0.5) / 0.35))
+        : Math.min(1, Math.max(0, (entryProgress - 0.78) / 0.22));
+      const isShellActive = entryProgress >= 0.85;
       screenShellEl.style.opacity = String(shellT);
-      screenShellEl.style.pointerEvents = p >= 0.85 ? "auto" : "none";
+      screenShellEl.style.pointerEvents = isShellActive ? "auto" : "none";
+      screenShellEl.dataset.active = isShellActive ? "true" : "false";
+      screenShellEl.dataset.bioSwap = bioSwapProgress.toFixed(4);
+      screenShellEl.dataset.bioSwapped =
+        bioSwapProgress >= 0.45 ? "true" : "false";
 
       scrollRenderCbRef.current?.();
     };
@@ -461,10 +478,15 @@ export function HeroRevealStage({ siteConfig }: HeroRevealStageProps) {
           <div
             ref={screenShellRef}
             data-crt-screen-shell
+            data-active="false"
+            data-bio-swapped="false"
             aria-label="CRT viewport"
             className="crt-screen-shell"
           >
-            <GlyphSwell className="h-full w-full" />
+            <GridPulse />
+            {children && (
+              <div className="relative z-10 h-full w-full">{children}</div>
+            )}
           </div>
         </section>
       </div>
