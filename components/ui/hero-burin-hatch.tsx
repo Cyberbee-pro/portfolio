@@ -6,7 +6,7 @@ import type { PublicSiteConfig } from "@/lib/about-core";
 import { cn } from "@/lib/utils";
 
 const DEG = Math.PI / 180;
-const RADIUS_FRAC = 0.38;
+const RADIUS_FRAC = 0.495;
 const MERIDIANS = 80;
 const MERIDIAN_STEP = 4.5 * DEG;
 const LAT_MIN = -88 * DEG;
@@ -496,7 +496,7 @@ function BurinPortraitStage({
   onPortraitError: () => void;
 }) {
   return (
-    <div className="burin-press-card relative mx-auto lg:mx-0 aspect-square w-full max-w-[var(--burin-stage-size)]">
+    <div className="burin-press-card relative mx-auto lg:mx-0 aspect-square w-full max-w-[var(--burin-sphere-size)] shadow-none">
       <div
         ref={pinkRef}
         data-burin-circle-pink
@@ -508,11 +508,11 @@ function BurinPortraitStage({
         ref={stageRef}
         data-burin-circle-stage
         data-grid-avoid
-        className="burin-press-black relative z-[1] h-full w-full isolate overflow-hidden rounded-[var(--radius-circle)]"
+        className="burin-press-black relative z-[1] h-full w-full isolate overflow-hidden rounded-[var(--radius-circle)] bg-[var(--bg-surface)] shadow-none"
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-[12%] z-0 overflow-hidden rounded-[var(--radius-circle)] bg-[var(--bg-surface)]"
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[var(--radius-circle)]"
         >
           {showPortrait && pfpUrl && (
             <>
@@ -531,14 +531,10 @@ function BurinPortraitStage({
                   WebkitMaskImage: "var(--burin-pfp-mask)",
                 }}
               />
-              <div
-                className="pointer-events-none absolute inset-0"
-                style={{ backgroundImage: "var(--burin-pfp-vignette)" }}
-              />
             </>
           )}
         </div>
-        <BurinHatchCanvas />
+        <BurinHatchCanvas className="absolute inset-0 z-10 h-full w-full" />
       </div>
     </div>
   );

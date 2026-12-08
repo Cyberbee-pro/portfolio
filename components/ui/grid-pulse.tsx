@@ -21,6 +21,8 @@ export type GridPulseProps = Omit<
    * the grid's parent container.
    */
   avoid?: string;
+  /** Pause procedural GridPulse clusters externally when host page is inactive or covered. */
+  paused?: boolean;
 };
 
 const RAMP_TOKENS_DARK = [
@@ -157,12 +159,20 @@ export function GridPulse({
   ambient = 1,
   maxLit,
   avoid = "[data-grid-avoid]",
+  paused = false,
   className,
   style,
   ...props
 }: GridPulseProps) {
   const box = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
+  const pausedRef = React.useRef(paused);
+  const syncActivityRef = React.useRef<(() => void) | null>(null);
+
+  React.useEffect(() => {
+    pausedRef.current = paused;
+    syncActivityRef.current?.();
+  }, [paused]);
 
   React.useEffect(() => {
     const el = box.current;
@@ -172,12 +182,30 @@ export function GridPulse({
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const shellHost = el.closest<HTMLElement>("[data-crt-screen-shell]");
-    const nextPageHost = shellHost?.parentElement?.querySelector<HTMLElement>(
+    const skillsHost = el.closest<HTMLElement>("[data-next-page-shell]");
+    const projectsHost = el.closest<HTMLElement>("[data-projects-page-shell]");
+    const scrollHost = el.closest<HTMLElement>(
+      "[data-skills-section], [data-projects-section]",
+    );
+    const nextPageSibling = shellHost?.parentElement?.querySelector<HTMLElement>(
       "[data-next-page-shell]",
     );
-    const isShellActive = () =>
-      (!shellHost || shellHost.dataset.active === "true") &&
-      nextPageHost?.dataset.active !== "true";
+    const isShellActive = () => {
+      if (pausedRef.current || !visible || document.hidden) return false;
+      if (shellHost) {
+        return (
+          shellHost.dataset.active === "true" &&
+          nextPageSibling?.dataset.active !== "true"
+        );
+      }
+      if (skillsHost) {
+        return skillsHost.dataset.active === "true";
+      }
+      if (projectsHost) {
+        return projectsHost.dataset.active === "true";
+      }
+      return true;
+    };
 
     let cols = 1;
     let rows = 1;
@@ -207,6 +235,22 @@ export function GridPulse({
       const scope = el.parentElement ?? document;
       const pad = tokens.pad;
       clear = [...scope.querySelectorAll(avoid)].flatMap((node) => {
+        if (
+          node instanceof HTMLElement &&
+          (node.querySelector("[data-skill-label]") ||
+            node.matches("[data-skill-label], [data-project-card]"))
+        ) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return [];
+          return [
+            new DOMRect(
+              rect.left - bounds.left - pad,
+              rect.top - bounds.top - pad,
+              rect.width + pad * 2,
+              rect.height + pad * 2,
+            ),
+          ];
+        }
         const range = document.createRange();
         range.selectNodeContents(node);
         const lines = [...range.getClientRects()].filter(
@@ -462,7 +506,10 @@ export function GridPulse({
       if (!pending) pending = requestAnimationFrame(paintPointer);
     };
 
-    let lastScrollY = window.scrollY;
+    const readScrollPos = () =>
+      scrollHost ? scrollHost.scrollTop : window.scrollY;
+
+    let lastScrollY = readScrollPos();
     let lastDepth = 0;
     let scrollAccum = 0;
     let wakePhase = 0.7;
@@ -496,10 +543,10 @@ export function GridPulse({
 
     const onScroll = () => {
       if (!isShellActive()) {
-        lastScrollY = window.scrollY;
+        lastScrollY = readScrollPos();
         return;
       }
-      const nextY = window.scrollY;
+      const nextY = readScrollPos();
       const delta = Math.abs(nextY - lastScrollY);
       lastScrollY = nextY;
       advanceScrollWake(delta);
@@ -557,10 +604,11 @@ export function GridPulse({
       const active = isShellActive();
       if (active && !listenersBound) {
         listenersBound = true;
-        lastScrollY = window.scrollY;
+        lastScrollY = readScrollPos();
         scrollAccum = 0;
         window.addEventListener("pointermove", onMove, { passive: true });
         window.addEventListener("scroll", onScroll, { passive: true });
+        scrollHost?.addEventListener("scroll", onScroll, { passive: true });
         shellHost?.addEventListener("burin:scroll-depth", onBurinDepth);
         measureText();
         ignitionStart = performance.now();
@@ -571,6 +619,7 @@ export function GridPulse({
         listenersBound = false;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("scroll", onScroll);
+        scrollHost?.removeEventListener("scroll", onScroll);
         shellHost?.removeEventListener("burin:scroll-depth", onBurinDepth);
         cancelAnimationFrame(frame);
         frame = 0;
@@ -584,6 +633,7 @@ export function GridPulse({
         ctx.clearRect(0, 0, width, height);
       }
     };
+    syncActivityRef.current = syncActivity;
 
     const shellObserver = shellHost
       ? new MutationObserver(syncActivity)
@@ -595,11 +645,26 @@ export function GridPulse({
       });
     }
 
-    const nextPageObserver = nextPageHost
+    const nextPageObserver = nextPageSibling
       ? new MutationObserver(syncActivity)
       : null;
-    if (nextPageHost && nextPageObserver) {
-      nextPageObserver.observe(nextPageHost, {
+    if (nextPageSibling && nextPageObserver) {
+      nextPageObserver.observe(nextPageSibling, {
+        attributes: true,
+        attributeFilter: ["data-active"],
+      });
+    }
+
+    const hostSectionObserver =
+      skillsHost || projectsHost ? new MutationObserver(syncActivity) : null;
+    if (skillsHost && hostSectionObserver) {
+      hostSectionObserver.observe(skillsHost, {
+        attributes: true,
+        attributeFilter: ["data-active"],
+      });
+    }
+    if (projectsHost && hostSectionObserver) {
+      hostSectionObserver.observe(projectsHost, {
         attributes: true,
         attributeFilter: ["data-active"],
       });
@@ -607,8 +672,14 @@ export function GridPulse({
 
     const sight = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? true;
+      syncActivity();
     });
     sight.observe(el);
+
+    const onVisibility = () => {
+      syncActivity();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     const resize = new ResizeObserver(measure);
     resize.observe(el);
@@ -626,6 +697,8 @@ export function GridPulse({
       childList: true,
       subtree: true,
       characterData: true,
+      attributes: true,
+      attributeFilter: ["data-revealed"],
     });
 
     const theme = new MutationObserver(readTheme);
@@ -641,11 +714,14 @@ export function GridPulse({
     syncActivity();
 
     return () => {
+      syncActivityRef.current = null;
       sight.disconnect();
       resize.disconnect();
       copy.disconnect();
       shellObserver?.disconnect();
       nextPageObserver?.disconnect();
+      hostSectionObserver?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       cancelAnimationFrame(recheck);
       theme.disconnect();
       scheme.removeEventListener("change", readTheme);
@@ -655,6 +731,7 @@ export function GridPulse({
       if (listenersBound) {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("scroll", onScroll);
+        scrollHost?.removeEventListener("scroll", onScroll);
         shellHost?.removeEventListener("burin:scroll-depth", onBurinDepth);
       }
     };

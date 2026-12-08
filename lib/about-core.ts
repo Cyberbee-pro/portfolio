@@ -1,5 +1,14 @@
 import { connection } from "next/server";
 
+export interface PublicSkill {
+  id: string;
+  name: string;
+  type: string | null;
+  logoUrl: string | null;
+  featured: boolean;
+  weight: number;
+}
+
 export interface PublicSiteConfig {
   name: string;
   jobTitles: string[];
@@ -21,11 +30,12 @@ export type PublicSiteConfigResult =
   | { ok: false; reason: ConfigFailureReason };
 
 /**
- * Normalizes TRUTH_SOURCE into the verified public GET /api/v1/config URL.
+ * Normalizes TRUTH_SOURCE into a verified GET /api/v1/{resource} endpoint URL.
  * Returns null when unset or not a valid http/https origin.
  */
-function resolveConfigEndpoint(
-  rawTruthSource: string | undefined
+function resolveApiEndpoint(
+  rawTruthSource: string | undefined,
+  resource: "config" | "skills"
 ): { endpoint: string | null; reason?: "missing_truth_source" | "invalid_truth_source" } {
   const trimmed = rawTruthSource?.trim();
   if (!trimmed) {
@@ -39,12 +49,12 @@ function resolveConfigEndpoint(
     }
 
     const cleanPath = parsed.pathname.replace(/\/+$/, "");
-    if (cleanPath.endsWith("/api/v1/config")) {
-      parsed.pathname = cleanPath;
+    if (cleanPath.endsWith("/api/v1/config") || cleanPath.endsWith("/api/v1/skills")) {
+      parsed.pathname = cleanPath.replace(/\/(config|skills)$/, `/${resource}`);
     } else if (cleanPath.endsWith("/api/v1")) {
-      parsed.pathname = `${cleanPath}/config`;
+      parsed.pathname = `${cleanPath}/${resource}`;
     } else {
-      parsed.pathname = `${cleanPath}/api/v1/config`;
+      parsed.pathname = `${cleanPath}/api/v1/${resource}`;
     }
 
     return { endpoint: parsed.toString() };
@@ -71,6 +81,67 @@ function asStringArray(value: unknown): string[] {
     .filter((item) => item.length > 0);
 }
 
+function parseSkillEntries(value: unknown): PublicSkill[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const parsed: PublicSkill[] = [];
+  value.forEach((entry, index) => {
+    if (typeof entry === "string") {
+      const name = asNonEmptyString(entry);
+      if (name) {
+        parsed.push({
+          id: `${name}-${index}`,
+          name,
+          type: null,
+          logoUrl: null,
+          featured: false,
+          weight: 0,
+        });
+      }
+      return;
+    }
+
+    if (typeof entry !== "object" || entry === null) {
+      return;
+    }
+    const item = entry as Record<string, unknown>;
+    const name = asNonEmptyString(item.name);
+    if (!name) {
+      return;
+    }
+    const rawId = asNonEmptyString(item._id) ?? asNonEmptyString(item.id);
+    const rawType =
+      asNonEmptyString(item.type) ??
+      asNonEmptyString(item.category) ??
+      asNonEmptyString(item.tag);
+    const logoUrl = asNonEmptyString(item.logoUrl);
+    const featured = item.featured === true;
+    const weight =
+      typeof item.weight === "number" && Number.isFinite(item.weight)
+        ? item.weight
+        : 0;
+
+    parsed.push({
+      id: rawId ?? `${name}-${index}`,
+      name,
+      type: rawType ? rawType.toLowerCase() : null,
+      logoUrl,
+      featured,
+      weight,
+    });
+  });
+
+  parsed.sort((a, b) => {
+    if (a.featured !== b.featured) return a.featured ? -1 : 1;
+    if (a.weight !== b.weight) return b.weight - a.weight;
+    return a.name.localeCompare(b.name);
+  });
+
+  return parsed;
+}
+
 /**
  * Reads global portfolio metadata from TRUTH_SOURCE (about-core GET /api/v1/config).
  * Fails closed without personal copy fallbacks if TRUTH_SOURCE is missing or unreachable.
@@ -82,7 +153,7 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
 
   await connection();
 
-  const resolved = resolveConfigEndpoint(process.env.TRUTH_SOURCE);
+  const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, "config");
   if (!resolved.endpoint) {
     return {
       ok: false,
@@ -140,5 +211,52 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
     };
   } catch {
     return { ok: false, reason: "unreachable" };
+  }
+}
+
+/**
+ * Reads structured skills from TRUTH_SOURCE (about-core GET /api/v1/skills).
+ * Returns [] if unpopulated or unavailable so no hardcoded fallback skills leak.
+ */
+export async function getPublicSkills(): Promise<PublicSkill[]> {
+  if (typeof window !== "undefined") {
+    throw new Error("getPublicSkills must only run on the server");
+  }
+
+  await connection();
+
+  const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, "skills");
+  if (!resolved.endpoint) {
+    return [];
+  }
+
+  try {
+    const response = await fetch(resolved.endpoint, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(3500),
+    });
+
+    if (!response.ok) {
+      return [];
+    }
+
+    const payload: unknown = await response.json();
+    if (
+      typeof payload !== "object" ||
+      payload === null ||
+      !("success" in payload) ||
+      payload.success !== true ||
+      !("data" in payload)
+    ) {
+      return [];
+    }
+
+    return parseSkillEntries(payload.data);
+  } catch {
+    return [];
   }
 }

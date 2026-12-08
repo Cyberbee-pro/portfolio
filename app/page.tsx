@@ -1,18 +1,21 @@
 import { Suspense } from "react";
-import { getPublicSiteConfig } from "@/lib/about-core";
+import { getPublicSiteConfig, getPublicSkills } from "@/lib/about-core";
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
 import { HeroBurinHatch } from "@/components/ui/hero-burin-hatch";
 
 async function PortfolioEntry() {
-  const result = await getPublicSiteConfig();
+  const [result, skills] = await Promise.all([
+    getPublicSiteConfig(),
+    getPublicSkills(),
+  ]);
 
   if (!result.ok) {
     return <ConfigErrorScreen reason={result.reason} />;
   }
 
   return (
-    <HeroRevealStage siteConfig={result.config}>
+    <HeroRevealStage siteConfig={result.config} skills={skills}>
       <HeroBurinHatch config={result.config} />
     </HeroRevealStage>
   );

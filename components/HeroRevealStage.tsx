@@ -9,13 +9,15 @@ import {
   type ReactNode,
 } from "react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
-import type { PublicSiteConfig } from "@/lib/about-core";
+import type { PublicSiteConfig, PublicSkill } from "@/lib/about-core";
 import { CrtMonitorStage } from "@/components/CrtMonitorStage";
 import { GridPulse } from "@/components/ui/grid-pulse";
 import { HoloMosaic } from "@/components/ui/HoloMosaic";
+import { SkillsSection } from "@/components/SkillsSection";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
+  skills: PublicSkill[];
   children?: ReactNode;
 }
 
@@ -26,6 +28,7 @@ interface HeroRevealStageProps {
  */
 export function HeroRevealStage({
   siteConfig,
+  skills,
   children,
 }: HeroRevealStageProps) {
   const runnerRef = useRef<HTMLDivElement | null>(null);
@@ -52,6 +55,8 @@ export function HeroRevealStage({
   const [heroRevealed, setHeroRevealed] = useState(false);
   const [isScreenActive, setIsScreenActive] = useState(false);
   const isScreenActiveRef = useRef(false);
+  const [isNextPageActive, setIsNextPageActive] = useState(false);
+  const isNextPageActiveRef = useRef(false);
 
   const scrollProgressRef = useRef(0);
   const scrollRenderCbRef = useRef<(() => void) | null>(null);
@@ -362,25 +367,31 @@ export function HeroRevealStage({
       pageWipeEl.dataset.wipeActive = isExitingToNext ? "true" : "false";
       pageWipeEl.dataset.progress = nextPageProgress.toFixed(4);
 
+      const setNextPageState = (next: boolean) => {
+        nextPageShellEl.dataset.active = next ? "true" : "false";
+        nextPageShellEl.style.pointerEvents = next ? "auto" : "none";
+        if (next !== isNextPageActiveRef.current) {
+          isNextPageActiveRef.current = next;
+          setIsNextPageActive(next);
+        }
+      };
+
       if (isExitingToNext !== isWipeTriggered) {
         isWipeTriggered = isExitingToNext;
         clearNextPageTimer();
 
         if (isExitingToNext) {
           if (wipeTotalMs <= 0) {
-            nextPageShellEl.dataset.active = "true";
-            nextPageShellEl.style.pointerEvents = "auto";
+            setNextPageState(true);
           } else {
             nextPageTimerId = window.setTimeout(() => {
               nextPageTimerId = null;
               if (!isWipeTriggered) return;
-              nextPageShellEl.dataset.active = "true";
-              nextPageShellEl.style.pointerEvents = "auto";
+              setNextPageState(true);
             }, wipeTotalMs);
           }
         } else {
-          nextPageShellEl.dataset.active = "false";
-          nextPageShellEl.style.pointerEvents = "none";
+          setNextPageState(false);
         }
       }
 
@@ -626,9 +637,12 @@ export function HeroRevealStage({
             ref={nextPageShellRef}
             data-next-page-shell
             data-active="false"
-            aria-label="Next section"
+            aria-label="Competencies and skills"
+            aria-hidden={!isNextPageActive}
             className="next-page-shell"
-          />
+          >
+            <SkillsSection skills={skills} isActive={isNextPageActive} />
+          </div>
         </section>
       </div>
     </main>
