@@ -3,8 +3,14 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  createGlyphSwellEngine,
+  type GlyphSwellEngine,
+} from "@/lib/glyph-swell-renderer";
 
 const CRT_MODEL_PATH = "/assets/3d/crt_monitor.glb";
+const CRT_SCREEN_LOGICAL_W = 300;
+const CRT_SCREEN_LOGICAL_H = 330;
 
 interface CrtMonitorStageProps {
   slotRef: RefObject<HTMLDivElement | null>;
@@ -27,6 +33,116 @@ function readCssNumber(
 ): number {
   const parsed = Number.parseFloat(styles.getPropertyValue(token).trim());
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function buildCrtScreenOverlayGeometry(
+  sourceGeometry: THREE.BufferGeometry
+): THREE.BufferGeometry | null {
+  const posAttr = sourceGeometry.getAttribute("position");
+  const normAttr = sourceGeometry.getAttribute("normal");
+  const uvAttr = sourceGeometry.getAttribute("uv");
+  const indexAttr = sourceGeometry.getIndex();
+  if (!posAttr || !normAttr || !uvAttr || !indexAttr) {
+    return null;
+  }
+
+  // Isolate the 6x6 curved screen glass grid from Cube_Material_0 without disturbing bezel/stand
+  const screenVertSet = new Set<number>();
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const nx = normAttr.getX(i);
+    const u = uvAttr.getX(i);
+    const v = uvAttr.getY(i);
+    if (
+      nx > 0.9 &&
+      x > 0.18 &&
+      x < 0.43 &&
+      y > -0.8 &&
+      y < 0.8 &&
+      z > -0.72 &&
+      z < 0.76 &&
+      u > 0.77 &&
+      v < 0.22
+    ) {
+      screenVertSet.add(i);
+    }
+  }
+
+  if (screenVertSet.size === 0) {
+    return null;
+  }
+
+  const triIndices: number[] = [];
+  for (let i = 0; i < indexAttr.count; i += 3) {
+    const a = indexAttr.getX(i);
+    const b = indexAttr.getX(i + 1);
+    const c = indexAttr.getX(i + 2);
+    if (screenVertSet.has(a) && screenVertSet.has(b) && screenVertSet.has(c)) {
+      triIndices.push(a, b, c);
+    }
+  }
+
+  if (triIndices.length === 0) {
+    return null;
+  }
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const vi of screenVertSet) {
+    const y = posAttr.getY(vi);
+    const z = posAttr.getZ(vi);
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+
+  const spanY = Math.max(1e-4, maxY - minY);
+  const spanZ = Math.max(1e-4, maxZ - minZ);
+
+  const vertRemap = new Map<number, number>();
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const outIndices: number[] = [];
+
+  for (const origIdx of triIndices) {
+    let mappedIdx = vertRemap.get(origIdx);
+    if (mappedIdx === undefined) {
+      const nx = normAttr.getX(origIdx);
+      const ny = normAttr.getY(origIdx);
+      const nz = normAttr.getZ(origIdx);
+      const x = posAttr.getX(origIdx) + nx * 0.004;
+      const y = posAttr.getY(origIdx) + ny * 0.004;
+      const z = posAttr.getZ(origIdx) + nz * 0.004;
+
+      mappedIdx = positions.length / 3;
+      vertRemap.set(origIdx, mappedIdx);
+      positions.push(x, y, z);
+      normals.push(nx, ny, nz);
+      // After -PI/2 Y rotation: raw +Z is screen left, raw -Z is screen right;
+      // with flipY=false, v=0 maps to canvas top (+Y) and v=1 to bottom (-Y).
+      uvs.push((maxZ - z) / spanZ, (maxY - y) / spanY);
+    }
+    outIndices.push(mappedIdx);
+  }
+
+  const screenGeom = new THREE.BufferGeometry();
+  screenGeom.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(positions, 3)
+  );
+  screenGeom.setAttribute(
+    "normal",
+    new THREE.Float32BufferAttribute(normals, 3)
+  );
+  screenGeom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  screenGeom.setIndex(outIndices);
+  return screenGeom;
 }
 
 function disposeObjectResources(root: THREE.Object3D): void {
@@ -91,8 +207,13 @@ export function CrtMonitorStage({
     }
 
     let disposed = false;
+    let aliveFonts = true;
     let rafId: number | null = null;
     let loadedRoot: THREE.Object3D | null = null;
+    let screenGeom: THREE.BufferGeometry | null = null;
+    let screenMaterial: THREE.MeshStandardMaterial | null = null;
+    let screenTexture: THREE.CanvasTexture | null = null;
+    let glyphEngine: GlyphSwellEngine | null = null;
     let isInView = true;
     let isModelReady = false;
 
@@ -139,6 +260,32 @@ export function CrtMonitorStage({
       0.55
     );
     const maxHoverTilt = readCssNumber(styles, "--crt-hover-max-tilt", 0.08);
+    const screenEmissiveIntensity = readCssNumber(
+      styles,
+      "--crt-screen-emissive-intensity",
+      0.9
+    );
+    const inkWhiteColor = readCssColor(styles, "--ink-primary");
+
+    const screenCanvas = document.createElement("canvas");
+    const glyphDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const coarsePointer = !window.matchMedia(
+      "(hover: hover) and (pointer: fine)"
+    ).matches;
+    glyphEngine = createGlyphSwellEngine({
+      canvas: screenCanvas,
+      dpr: glyphDpr,
+      coarse: coarsePointer,
+      fillBackground: true,
+    });
+    if (glyphEngine) {
+      glyphEngine.resize(CRT_SCREEN_LOGICAL_W, CRT_SCREEN_LOGICAL_H);
+      screenTexture = new THREE.CanvasTexture(screenCanvas);
+      screenTexture.flipY = false;
+      screenTexture.colorSpace = THREE.SRGBColorSpace;
+      screenTexture.minFilter = THREE.LinearFilter;
+      screenTexture.magFilter = THREE.LinearFilter;
+    }
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 100);
@@ -271,9 +418,36 @@ export function CrtMonitorStage({
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
-    const finePointer = window.matchMedia(
-      "(hover: hover) and (pointer: fine)"
-    ).matches;
+    const finePointer = !coarsePointer;
+
+    if (glyphEngine && screenTexture) {
+      if (reducedMotion) {
+        glyphEngine.renderStaticReduced();
+      } else {
+        glyphEngine.triggerDown(
+          CRT_SCREEN_LOGICAL_W * 0.5,
+          CRT_SCREEN_LOGICAL_H * 0.48
+        );
+        glyphEngine.frame(0);
+      }
+      screenTexture.needsUpdate = true;
+
+      document.fonts?.ready.then(() => {
+        if (!aliveFonts || disposed || !glyphEngine || !screenTexture) {
+          return;
+        }
+        glyphEngine.repaintAtlas();
+        if (reducedMotion) {
+          glyphEngine.renderStaticReduced();
+        } else {
+          glyphEngine.stepLive(performance.now(), 0);
+        }
+        screenTexture.needsUpdate = true;
+        if (isModelReady) {
+          renderer.render(scene, camera);
+        }
+      });
+    }
 
     let targetPointerX = 0;
     let targetPointerY = 0;
@@ -312,6 +486,13 @@ export function CrtMonitorStage({
       const falloff = THREE.MathUtils.smoothstep(1 - dist / radius, 0, 0.35);
       targetPointerX = (dx / radius) * falloff;
       targetPointerY = (dy / radius) * falloff;
+
+      if (glyphEngine) {
+        glyphEngine.triggerMove(
+          ((dx / rect.width) + 0.5) * CRT_SCREEN_LOGICAL_W,
+          ((dy / rect.height) + 0.5) * CRT_SCREEN_LOGICAL_H
+        );
+      }
     };
 
     const handlePointerLeave = () => {
@@ -328,7 +509,26 @@ export function CrtMonitorStage({
       });
     }
 
+    const screenStepInterval = coarsePointer ? 33 : 24;
+    const transformEpsilon = 1e-4;
+    let lastBroadcastRotX = 0;
+    let lastBroadcastRotY = 0;
+    let lastBroadcastVel = 0;
+    let lastBroadcastScroll = 0;
+    let lastBroadcastTime = 0;
+
     const applySceneFrame = () => {
+      if (
+        !reducedMotion &&
+        isInView &&
+        !document.hidden &&
+        glyphEngine &&
+        screenTexture &&
+        glyphEngine.stepLive(performance.now(), screenStepInterval)
+      ) {
+        screenTexture.needsUpdate = true;
+      }
+
       const p = reducedMotion
         ? 0
         : THREE.MathUtils.clamp(scrollProgressRef.current, 0, 1);
@@ -364,6 +564,50 @@ export function CrtMonitorStage({
       camera.position.copy(currentCamPos);
       camera.lookAt(currentLookAt);
       renderer.render(scene, camera);
+
+      const maxPitchTilt = maxHoverTilt * 0.56;
+      const normRotY =
+        maxHoverTilt > 0
+          ? THREE.MathUtils.clamp(hoverGroup.rotation.y / maxHoverTilt, -1, 1)
+          : 0;
+      const normRotX =
+        maxPitchTilt > 0
+          ? THREE.MathUtils.clamp(hoverGroup.rotation.x / maxPitchTilt, -1, 1)
+          : 0;
+      const now = performance.now();
+      const dtSec =
+        lastBroadcastTime > 0
+          ? Math.max(1 / 240, (now - lastBroadcastTime) / 1000)
+          : 1 / 60;
+      const rawVel =
+        Math.hypot(normRotX - lastBroadcastRotX, normRotY - lastBroadcastRotY) /
+        dtSec;
+      const velocity = reducedMotion
+        ? 0
+        : THREE.MathUtils.clamp(rawVel * 0.15, 0, 1);
+
+      if (
+        Math.abs(normRotX - lastBroadcastRotX) > transformEpsilon ||
+        Math.abs(normRotY - lastBroadcastRotY) > transformEpsilon ||
+        Math.abs(velocity - lastBroadcastVel) > transformEpsilon ||
+        Math.abs(p - lastBroadcastScroll) > transformEpsilon
+      ) {
+        lastBroadcastRotX = normRotX;
+        lastBroadcastRotY = normRotY;
+        lastBroadcastVel = velocity;
+        lastBroadcastScroll = p;
+        window.dispatchEvent(
+          new CustomEvent("crt:transform", {
+            detail: {
+              rotX: normRotX,
+              rotY: normRotY,
+              velocity,
+              scroll: p,
+            },
+          })
+        );
+      }
+      lastBroadcastTime = now;
     };
 
     registerScrollRendererRef.current?.(() => {
@@ -466,6 +710,38 @@ export function CrtMonitorStage({
 
         modelAlignGroup.add(loadedRoot);
 
+        // Attach live GlyphSwell CanvasTexture onto isolated CRT curved screen glass mesh
+        if (screenTexture) {
+          loadedRoot.traverse((child) => {
+            if (
+              !(child instanceof THREE.Mesh) ||
+              screenMaterial !== null
+            ) {
+              return;
+            }
+            const builtGeom = buildCrtScreenOverlayGeometry(child.geometry);
+            if (!builtGeom) {
+              return;
+            }
+            screenGeom = builtGeom;
+            screenMaterial = new THREE.MeshStandardMaterial({
+              color: inkWhiteColor,
+              map: screenTexture,
+              emissive: inkWhiteColor,
+              emissiveMap: screenTexture,
+              emissiveIntensity: screenEmissiveIntensity,
+              roughness: 0.28,
+              metalness: 0.05,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            });
+            const screenMesh = new THREE.Mesh(screenGeom, screenMaterial);
+            screenMesh.name = "crt-screen-glyph-overlay";
+            child.add(screenMesh);
+          });
+        }
+
         // Derive front-face glass target from normalized aligned Box3
         const alignedBox = new THREE.Box3().setFromObject(modelAlignGroup);
         const alignedSize = new THREE.Vector3();
@@ -503,6 +779,7 @@ export function CrtMonitorStage({
 
     return () => {
       disposed = true;
+      aliveFonts = false;
       registerScrollRendererRef.current?.(null);
       stopLoop();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -515,6 +792,10 @@ export function CrtMonitorStage({
       if (loadedRoot) {
         disposeObjectResources(loadedRoot);
       }
+      screenGeom?.dispose();
+      screenMaterial?.dispose();
+      screenTexture?.dispose();
+      glyphEngine?.dispose();
       renderer.dispose();
     };
   }, [slotRef, scrollProgressRef]);
