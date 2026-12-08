@@ -20,6 +20,8 @@ import { HoloMosaic } from "@/components/ui/HoloMosaic";
 import { ProjectsSection } from "@/components/ProjectsSection";
 import { SkillsSection } from "@/components/SkillsSection";
 import { VisitorReconModal } from "@/components/ui/VisitorReconModal";
+import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
+import { acquireScrollLock } from "@/lib/scroll-lock";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -63,6 +65,7 @@ export function HeroRevealStage({
   const timelineRef = useRef<Timeline | null>(null);
 
   const [heroRevealed, setHeroRevealed] = useState(false);
+  const [isLoaderBlocking, setIsLoaderBlocking] = useState(true);
   const [isScreenActive, setIsScreenActive] = useState(false);
   const isScreenActiveRef = useRef(false);
   const [isNextPageActive, setIsNextPageActive] = useState(false);
@@ -116,8 +119,13 @@ export function HeroRevealStage({
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
-    if (reducedMotion) {
+    const finishLoaderDismiss = () => {
       runnerEl.dataset.done = "true";
+      setIsLoaderBlocking(false);
+    };
+
+    if (reducedMotion) {
+      finishLoaderDismiss();
       for (const el of targets) {
         el.dataset.revealed = "true";
       }
@@ -130,7 +138,7 @@ export function HeroRevealStage({
         ease: mechanicalEase,
       },
       onComplete: () => {
-        runnerEl.dataset.done = "true";
+        finishLoaderDismiss();
         for (const el of targets) {
           el.dataset.revealed = "true";
         }
@@ -141,6 +149,7 @@ export function HeroRevealStage({
       opacity: [1, 0],
       scale: [1, 0.94],
       duration: 180,
+      onComplete: finishLoaderDismiss,
     })
       .add(
         frameEl,
@@ -239,25 +248,47 @@ export function HeroRevealStage({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (!isLoaderBlocking) return;
+    return acquireScrollLock({ pinToTop: true });
+  }, [isLoaderBlocking]);
+
   useEffect(() => {
     let rafId: number | null = null;
+    let settleBeatTimerId: number | null = null;
     let displayValue = 0;
+    let lastFrameMs = performance.now();
 
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
+    const settleBeatMs = reducedMotion
+      ? 0
+      : readCssDurationMs(
+          getComputedStyle(document.documentElement),
+          "--loader-settle-beat-ms",
+          180
+        );
 
     const updateRunner = () => {
+      const nowMs = performance.now();
+      const dtRatio = Math.min(3, Math.max(0.5, (nowMs - lastFrameMs) / 16.67));
+      lastFrameMs = nowMs;
+
       const target = targetProgressRef.current;
 
       if (reducedMotion) {
-        displayValue = isCompiledRef.current ? 100 : target;
+        displayValue = isCompiledRef.current
+          ? 100
+          : Math.max(displayValue, Math.min(92, target));
       } else {
-        const ceiling = isCompiledRef.current ? 100 : Math.min(95, target);
+        const ceiling = isCompiledRef.current ? 100 : Math.min(92, target);
         if (displayValue < ceiling) {
           const delta = ceiling - displayValue;
-          const step = Math.max(1.5, delta * 0.22);
-          displayValue = Math.min(ceiling, displayValue + step);
+          const minStep = (isCompiledRef.current ? 1.1 : 0.45) * dtRatio;
+          const maxStep = (isCompiledRef.current ? 4.4 : 2.8) * dtRatio;
+          const desiredStep = Math.max(minStep, delta * 0.14 * dtRatio);
+          displayValue = Math.min(ceiling, displayValue + Math.min(delta, maxStep, desiredStep));
         }
       }
 
@@ -270,8 +301,15 @@ export function HeroRevealStage({
       }
 
       if (isCompiledRef.current && rounded >= 100) {
-        runHeroExpansion();
         rafId = null;
+        if (settleBeatMs <= 0) {
+          runHeroExpansion();
+        } else {
+          settleBeatTimerId = window.setTimeout(() => {
+            settleBeatTimerId = null;
+            runHeroExpansion();
+          }, settleBeatMs);
+        }
         return;
       }
 
@@ -283,6 +321,9 @@ export function HeroRevealStage({
     return () => {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
+      }
+      if (settleBeatTimerId !== null) {
+        window.clearTimeout(settleBeatTimerId);
       }
       timelineRef.current?.revert();
       timelineRef.current = null;

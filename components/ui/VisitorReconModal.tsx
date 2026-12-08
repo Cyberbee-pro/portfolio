@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
+import { acquireScrollLock } from "@/lib/scroll-lock";
 
 interface NavigatorConnection {
   downlink?: number;
@@ -204,8 +205,6 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
   const [visible, setVisible] = useState(false);
   const [telemetry, setTelemetry] = useState<ReconTelemetry | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
-  const windowRef = useRef<HTMLDivElement>(null);
-  const scrollBodyRef = useRef<HTMLDivElement>(null);
 
   // Sync mount/unmount lifecycle so Apple swoosh enter & exit transitions complete cleanly
   useEffect(() => {
@@ -249,102 +248,9 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
   // Lock page scrolling & isolate wheel/touchmove propagation while modal is open
   useEffect(() => {
     if (!open) return;
-
-    const html = document.documentElement;
-    const body = document.body;
-    const scrollbarWidth = window.innerWidth - html.clientWidth;
-
-    const prevHtmlOverflow = html.style.overflow;
-    const prevHtmlOverscroll = html.style.overscrollBehavior;
-    const prevHtmlPaddingRight = html.style.paddingRight;
-    const prevBodyOverflow = body.style.overflow;
-    const prevBodyOverscroll = body.style.overscrollBehavior;
-    const prevBodyPaddingRight = body.style.paddingRight;
-
-    const computedBodyPad = parseFloat(getComputedStyle(body).paddingRight) || 0;
-    html.style.overflow = "hidden";
-    html.style.overscrollBehavior = "none";
-    body.style.overflow = "hidden";
-    body.style.overscrollBehavior = "none";
-    if (scrollbarWidth > 0) {
-      body.style.paddingRight = `${computedBodyPad + scrollbarWidth}px`;
-    }
-
-    const shouldBlockScrollEvent = (event: WheelEvent | TouchEvent) => {
-      const target = event.target;
-      const winEl = windowRef.current;
-      const scrollEl = scrollBodyRef.current;
-      if (!(target instanceof Node) || !winEl?.contains(target)) {
-        return true;
-      }
-      if (!scrollEl?.contains(target)) {
-        return true;
-      }
-      const canScroll = scrollEl.scrollHeight > scrollEl.clientHeight + 1;
-      if (!canScroll) {
-        return true;
-      }
-      if ("deltaY" in event) {
-        const atTop = scrollEl.scrollTop <= 0 && event.deltaY < 0;
-        const atBottom =
-          scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 1 &&
-          event.deltaY > 0;
-        if (atTop || atBottom) return true;
-      }
-      return false;
-    };
-
-    const onWheel = (event: WheelEvent) => {
-      if (shouldBlockScrollEvent(event)) {
-        event.preventDefault();
-      }
-    };
-
-    const onTouchMove = (event: TouchEvent) => {
-      if (shouldBlockScrollEvent(event)) {
-        event.preventDefault();
-      }
-    };
-
-    const scrollKeys = new Set([
-      "ArrowUp",
-      "ArrowDown",
-      "PageUp",
-      "PageDown",
-      "Home",
-      "End",
-      " ",
-    ]);
-    const onScrollKeyDown = (event: KeyboardEvent) => {
-      if (!scrollKeys.has(event.key)) return;
-      if (
-        event.key === " " &&
-        event.target instanceof Element &&
-        event.target.closest("button, a, input, textarea, select")
-      ) {
-        return;
-      }
-      event.preventDefault();
-    };
-
-    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
-    window.addEventListener("touchmove", onTouchMove, {
-      passive: false,
-      capture: true,
+    return acquireScrollLock({
+      allowScrollInsideSelector: "[data-terminal-scroll-body]",
     });
-    window.addEventListener("keydown", onScrollKeyDown, { capture: true });
-
-    return () => {
-      window.removeEventListener("wheel", onWheel, { capture: true });
-      window.removeEventListener("touchmove", onTouchMove, { capture: true });
-      window.removeEventListener("keydown", onScrollKeyDown, { capture: true });
-      html.style.overflow = prevHtmlOverflow;
-      html.style.overscrollBehavior = prevHtmlOverscroll;
-      html.style.paddingRight = prevHtmlPaddingRight;
-      body.style.overflow = prevBodyOverflow;
-      body.style.overscrollBehavior = prevBodyOverscroll;
-      body.style.paddingRight = prevBodyPaddingRight;
-    };
   }, [open]);
 
   // Run asynchronous client-side probes on open and cancel cleanly on close
@@ -539,7 +445,6 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
       className="terminal-easter-backdrop"
     >
       <div
-        ref={windowRef}
         data-visitor-recon-window
         onClick={(event) => event.stopPropagation()}
         className="terminal-easter-window font-mono"
@@ -569,7 +474,6 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
         </div>
 
         <div
-          ref={scrollBodyRef}
           data-terminal-scroll-body
           className="overflow-y-auto px-5 py-4 text-xs sm:text-sm leading-relaxed"
         >

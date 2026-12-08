@@ -240,6 +240,7 @@
   --loader-gap: 0.75rem;
   --loader-track-w: 9rem;
   --loader-track-h: 2px;
+  --loader-settle-beat-ms: 180ms;
 
   /* Fail-closed error screen tokens */
   --error-label-size: 0.875rem;
@@ -417,6 +418,12 @@ body {
 }
 
 /* Centered 0% -> 100% loader runner */
+html:has([data-loader-runner]:not([data-done="true"])),
+html:has([data-loader-runner]:not([data-done="true"])) body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .loader-runner {
   position: fixed;
   inset: 0;
@@ -443,6 +450,7 @@ body {
   background-color: var(--accent-pink);
   transform: scaleX(0);
   transform-origin: left center;
+  will-change: transform;
 }
 
 /* Phase 3 sticky scroll runway & blank CRT viewport shell */
@@ -981,8 +989,10 @@ body {
     transform: none !important;
   }
 
-  [data-loader-runner] {
+  [data-loader-runner],
+  [data-loader-runner] .loader-fill {
     display: none !important;
+    will-change: auto;
   }
 
   .terminal-easter-backdrop,
