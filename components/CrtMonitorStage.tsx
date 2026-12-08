@@ -673,13 +673,45 @@ export function CrtMonitorStage({
 
     syncSize();
 
+    let maxReportedPct = 0;
+    let hasComputableBytes = false;
+    let asymptoticIntervalId: number | null = null;
+    const loadStartMs = performance.now();
+
+    const reportProgress = (pct: number) => {
+      if (disposed) return;
+      const clamped = Math.min(100, Math.max(maxReportedPct, Math.round(pct)));
+      if (clamped > maxReportedPct) {
+        maxReportedPct = clamped;
+        onProgressRef.current?.(clamped);
+      }
+    };
+
+    const stopAsymptoticProgress = () => {
+      if (asymptoticIntervalId !== null) {
+        window.clearInterval(asymptoticIntervalId);
+        asymptoticIntervalId = null;
+      }
+    };
+
+    // Fallback asymptotic progress toward 90% when compressed/chunked HTTP omits Content-Length
+    asymptoticIntervalId = window.setInterval(() => {
+      if (disposed || isModelReady || hasComputableBytes) {
+        stopAsymptoticProgress();
+        return;
+      }
+      const elapsedMs = performance.now() - loadStartMs;
+      const curvedPct = Math.round(90 * (1 - Math.exp(-elapsedMs / 1800)));
+      reportProgress(Math.min(90, curvedPct));
+    }, 50);
+
     const manager = new THREE.LoadingManager();
     manager.onProgress = (_url, itemsLoaded, itemsTotal) => {
       if (disposed || itemsTotal <= 0) {
         return;
       }
-      const pct = Math.min(95, Math.round((itemsLoaded / itemsTotal) * 95));
-      onProgressRef.current?.(pct);
+      const pct = Math.min(92, Math.round((itemsLoaded / itemsTotal) * 92));
+      reportProgress(pct);
     };
 
     const loader = new GLTFLoader(manager);
@@ -687,9 +719,12 @@ export function CrtMonitorStage({
       CRT_MODEL_PATH,
       (gltf) => {
         if (disposed) {
+          stopAsymptoticProgress();
           disposeObjectResources(gltf.scene);
           return;
         }
+        stopAsymptoticProgress();
+        reportProgress(94);
 
         loadedRoot = gltf.scene;
         const box = new THREE.Box3().setFromObject(loadedRoot);
@@ -756,22 +791,25 @@ export function CrtMonitorStage({
 
         isModelReady = true;
         setStatus("ready");
-        onProgressRef.current?.(100);
+        reportProgress(100);
         onReadyRef.current?.();
 
         syncLoopState();
       },
       (xhr) => {
-        if (disposed || !xhr.lengthComputable || xhr.total <= 0) {
+        if (disposed || !xhr.lengthComputable || xhr.total <= 0 || xhr.loaded <= 0) {
           return;
         }
-        const pct = Math.min(95, Math.round((xhr.loaded / xhr.total) * 95));
-        onProgressRef.current?.(pct);
+        hasComputableBytes = true;
+        stopAsymptoticProgress();
+        const pct = Math.min(90, Math.round((xhr.loaded / xhr.total) * 90));
+        reportProgress(pct);
       },
       () => {
+        stopAsymptoticProgress();
         if (!disposed) {
           setStatus("error");
-          onProgressRef.current?.(100);
+          reportProgress(100);
           onErrorRef.current?.();
         }
       }
@@ -780,6 +818,7 @@ export function CrtMonitorStage({
     return () => {
       disposed = true;
       aliveFonts = false;
+      stopAsymptoticProgress();
       registerScrollRendererRef.current?.(null);
       stopLoop();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
