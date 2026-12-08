@@ -50,6 +50,13 @@ export interface VisitorReconModalProps {
   onClose: () => void;
 }
 
+interface CachedIpGeo {
+  ip: string;
+  geo: string;
+}
+
+let cachedIpGeo: CachedIpGeo | null = null;
+
 function detectBrowser(): string {
   const nav = navigator as ExtendedNavigator;
   const brands = nav.userAgentData?.brands?.filter(
@@ -164,11 +171,16 @@ function detectGpu(): string {
 }
 
 function formatBaseTelemetry(): ReconTelemetry {
+  const nav = navigator as ExtendedNavigator;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const cores = navigator.hardwareConcurrency;
+  const basePath = `${window.location.host}${window.location.pathname}`;
+  const locationText = cachedIpGeo?.geo
+    ? `${basePath} (${cachedIpGeo.geo} · ${tz})`
+    : `${basePath} (${tz})`;
   return {
-    location: `${window.location.host}${window.location.pathname} (${tz})`,
-    ip: "probing...",
+    location: locationText,
+    ip: cachedIpGeo?.ip ?? "probing...",
     networkSpeed: detectNetworkSpeed(),
     browser: detectBrowser(),
     extensions: detectExtensions(),
@@ -177,7 +189,7 @@ function formatBaseTelemetry(): ReconTelemetry {
         ? `${cores} logical cores`
         : "restricted by browser",
     gpu: detectGpu(),
-    battery: "probing...",
+    battery: typeof nav.getBattery === "function" ? "probing..." : "N/A (API restricted)",
     connectedDevices: "1 active host (LAN scan blocked by browser sandbox)",
     os: detectOs(),
   };
@@ -192,38 +204,146 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
   const [visible, setVisible] = useState(false);
   const [telemetry, setTelemetry] = useState<ReconTelemetry | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
 
-  // Sync mount/unmount lifecycle so enter & exit opacity/scale transitions complete cleanly
+  // Sync mount/unmount lifecycle so Apple swoosh enter & exit transitions complete cleanly
   useEffect(() => {
     if (open) {
       const reduced = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
-      let raf = 0;
+      let raf1 = 0;
+      let raf2 = 0;
       const timer = window.setTimeout(() => {
         setRendered(true);
         setTelemetry(formatBaseTelemetry());
         if (reduced) {
           setVisible(true);
         } else {
-          raf = window.requestAnimationFrame(() => setVisible(true));
+          // Commit closed state on first paint before applying data-open="true" swoosh
+          raf1 = window.requestAnimationFrame(() => {
+            raf2 = window.requestAnimationFrame(() => setVisible(true));
+          });
         }
       }, 0);
       return () => {
         window.clearTimeout(timer);
-        if (raf) window.cancelAnimationFrame(raf);
+        if (raf1) window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
       };
     }
 
     const styles = getComputedStyle(document.documentElement);
     const exitMs = window.matchMedia("(prefers-reduced-motion: reduce)").matches
       ? 0
-      : readCssDurationMs(styles, "--terminal-enter-ms", 200);
+      : readCssDurationMs(styles, "--terminal-swoosh-close-ms", 210);
     const hideTimer = window.setTimeout(() => setVisible(false), 0);
     const unmountTimer = window.setTimeout(() => setRendered(false), exitMs);
     return () => {
       window.clearTimeout(hideTimer);
       window.clearTimeout(unmountTimer);
+    };
+  }, [open]);
+
+  // Lock page scrolling & isolate wheel/touchmove propagation while modal is open
+  useEffect(() => {
+    if (!open) return;
+
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevHtmlPaddingRight = html.style.paddingRight;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    const prevBodyPaddingRight = body.style.paddingRight;
+
+    const computedBodyPad = parseFloat(getComputedStyle(body).paddingRight) || 0;
+    html.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overflow = "hidden";
+    body.style.overscrollBehavior = "none";
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${computedBodyPad + scrollbarWidth}px`;
+    }
+
+    const shouldBlockScrollEvent = (event: WheelEvent | TouchEvent) => {
+      const target = event.target;
+      const winEl = windowRef.current;
+      const scrollEl = scrollBodyRef.current;
+      if (!(target instanceof Node) || !winEl?.contains(target)) {
+        return true;
+      }
+      if (!scrollEl?.contains(target)) {
+        return true;
+      }
+      const canScroll = scrollEl.scrollHeight > scrollEl.clientHeight + 1;
+      if (!canScroll) {
+        return true;
+      }
+      if ("deltaY" in event) {
+        const atTop = scrollEl.scrollTop <= 0 && event.deltaY < 0;
+        const atBottom =
+          scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 1 &&
+          event.deltaY > 0;
+        if (atTop || atBottom) return true;
+      }
+      return false;
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (shouldBlockScrollEvent(event)) {
+        event.preventDefault();
+      }
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (shouldBlockScrollEvent(event)) {
+        event.preventDefault();
+      }
+    };
+
+    const scrollKeys = new Set([
+      "ArrowUp",
+      "ArrowDown",
+      "PageUp",
+      "PageDown",
+      "Home",
+      "End",
+      " ",
+    ]);
+    const onScrollKeyDown = (event: KeyboardEvent) => {
+      if (!scrollKeys.has(event.key)) return;
+      if (
+        event.key === " " &&
+        event.target instanceof Element &&
+        event.target.closest("button, a, input, textarea, select")
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    window.addEventListener("touchmove", onTouchMove, {
+      passive: false,
+      capture: true,
+    });
+    window.addEventListener("keydown", onScrollKeyDown, { capture: true });
+
+    return () => {
+      window.removeEventListener("wheel", onWheel, { capture: true });
+      window.removeEventListener("touchmove", onTouchMove, { capture: true });
+      window.removeEventListener("keydown", onScrollKeyDown, { capture: true });
+      html.style.overflow = prevHtmlOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      html.style.paddingRight = prevHtmlPaddingRight;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+      body.style.paddingRight = prevBodyPaddingRight;
     };
   }, [open]);
 
@@ -275,7 +395,7 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
     }
 
     // Battery probe
-    if (nav.getBattery) {
+    if (typeof nav.getBattery === "function") {
       nav
         .getBattery()
         .then((bat) => {
@@ -293,14 +413,6 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
             );
           }
         });
-    } else {
-      window.setTimeout(() => {
-        if (!cancelled) {
-          setTelemetry((prev) =>
-            prev ? { ...prev, battery: "N/A (API restricted)" } : prev,
-          );
-        }
-      }, 0);
     }
 
     // WebRTC host candidate count probe (honest LAN sandbox boundary)
@@ -341,8 +453,9 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
       }
     }
 
-    // Public IP & coarse geolocation probe
+    // Public IP & coarse geolocation probe (session-cached to avoid external API 429 bursts)
     const fetchIp = async () => {
+      if (cachedIpGeo) return;
       try {
         const res = await fetch("https://ipapi.co/json/", {
           signal: controller.signal,
@@ -358,6 +471,7 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
             const geo = [data.city, data.country_name]
               .filter(Boolean)
               .join(", ");
+            cachedIpGeo = { ip: data.ip, geo };
             setTelemetry((prev) =>
               prev
                 ? {
@@ -384,6 +498,7 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
         if (res.ok) {
           const data = (await res.json()) as { ip?: string };
           if (!cancelled && data.ip) {
+            cachedIpGeo = { ip: data.ip, geo: "" };
             setTelemetry((prev) => (prev ? { ...prev, ip: data.ip! } : prev));
             return;
           }
@@ -424,6 +539,7 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
       className="terminal-easter-backdrop"
     >
       <div
+        ref={windowRef}
         data-visitor-recon-window
         onClick={(event) => event.stopPropagation()}
         className="terminal-easter-window font-mono"
@@ -452,7 +568,11 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
           </span>
         </div>
 
-        <div className="overflow-y-auto px-5 py-4 text-xs sm:text-sm leading-relaxed">
+        <div
+          ref={scrollBodyRef}
+          data-terminal-scroll-body
+          className="overflow-y-auto px-5 py-4 text-xs sm:text-sm leading-relaxed"
+        >
           <p className="mb-3">
             <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
             <span>./recon --visitor</span>
@@ -465,28 +585,35 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
             <p>
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
               you are at{" "}
-              <span data-recon-field="location">{data?.location ?? "..."}</span>
+              <span data-recon-field="location" data-recon-var>
+                {data?.location ?? "..."}
+              </span>
             </p>
             <p>
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
-              your ip is <span data-recon-field="ip">{data?.ip ?? "..."}</span>
+              your ip is{" "}
+              <span data-recon-field="ip" data-recon-var>
+                {data?.ip ?? "..."}
+              </span>
             </p>
             <p>
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
               your Network speed{" "}
-              <span data-recon-field="networkSpeed">
+              <span data-recon-field="networkSpeed" data-recon-var>
                 {data?.networkSpeed ?? "..."}
               </span>
             </p>
             <p>
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
               you are using{" "}
-              <span data-recon-field="browser">{data?.browser ?? "..."}</span>
+              <span data-recon-field="browser" data-recon-var>
+                {data?.browser ?? "..."}
+              </span>
             </p>
             <p>
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
               you have{" "}
-              <span data-recon-field="extensions">
+              <span data-recon-field="extensions" data-recon-var>
                 {data?.extensions ?? "..."}
               </span>{" "}
               browser extensions
@@ -496,29 +623,38 @@ export function VisitorReconModal({ open, onClose }: VisitorReconModalProps) {
             </p>
             <p className="pl-3">
               <span className="text-[var(--terminal-prompt-green)]">CPU</span> :{" "}
-              <span data-recon-field="cpu">{data?.cpu ?? "..."}</span>
+              <span data-recon-field="cpu" data-recon-var>
+                {data?.cpu ?? "..."}
+              </span>
             </p>
             <p className="pl-3">
               <span className="text-[var(--terminal-prompt-green)]">GPU</span> :{" "}
-              <span data-recon-field="gpu">{data?.gpu ?? "..."}</span>
+              <span data-recon-field="gpu" data-recon-var>
+                {data?.gpu ?? "..."}
+              </span>
             </p>
             <p className="pl-3">
               <span className="text-[var(--terminal-prompt-green)]">
                 BATTERY
               </span>{" "}
-              : <span data-recon-field="battery">{data?.battery ?? "..."}</span>
+              :{" "}
+              <span data-recon-field="battery" data-recon-var>
+                {data?.battery ?? "..."}
+              </span>
             </p>
             <p className="pt-1">
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
               devices connected : no of connected devices in ur net{" "}
-              <span data-recon-field="connectedDevices">
+              <span data-recon-field="connectedDevices" data-recon-var>
                 {data?.connectedDevices ?? "..."}
               </span>
             </p>
             <p>
               <span className="text-[var(--terminal-prompt-green)]">$</span>{" "}
               you are using{" "}
-              <span data-recon-field="os">{data?.os ?? "..."}</span>
+              <span data-recon-field="os" data-recon-var>
+                {data?.os ?? "..."}
+              </span>
             </p>
           </div>
 

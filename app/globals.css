@@ -222,13 +222,18 @@
   --terminal-easter-fg: #e8e8ec;
   --terminal-easter-muted: #9a9aa2;
   --terminal-prompt-green: #22c55e;
+  --terminal-var-pink: var(--accent-pink);
   --terminal-dot-red: #ed5f58;
   --terminal-dot-yellow: #f2be42;
   --terminal-dot-green: #59c24f;
   --terminal-easter-radius: 12px;
   --terminal-easter-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
   --terminal-easter-z: 60;
-  --terminal-enter-ms: 200ms;
+  --terminal-backdrop-blur: 6px;
+  --terminal-swoosh-open-ms: 340ms;
+  --terminal-swoosh-close-ms: 210ms;
+  --terminal-swoosh-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --terminal-swoosh-close-ease: cubic-bezier(0.4, 0, 1, 1);
 
   /* Loader runner tokens */
   --loader-size: clamp(2rem, 3.2vw, 3rem);
@@ -761,12 +766,19 @@ body {
   justify-content: center;
   padding: var(--stage-inset);
   background-color: var(--terminal-easter-backdrop);
+  backdrop-filter: blur(0px);
   opacity: 0;
-  transition: opacity var(--terminal-enter-ms) var(--ease-mechanical);
+  transition:
+    opacity var(--terminal-swoosh-close-ms) var(--terminal-swoosh-close-ease),
+    backdrop-filter var(--terminal-swoosh-close-ms) var(--terminal-swoosh-close-ease);
 }
 
 .terminal-easter-backdrop[data-open="true"] {
   opacity: 1;
+  backdrop-filter: blur(var(--terminal-backdrop-blur));
+  transition:
+    opacity var(--terminal-swoosh-open-ms) var(--terminal-swoosh-ease),
+    backdrop-filter var(--terminal-swoosh-open-ms) var(--terminal-swoosh-ease);
 }
 
 .terminal-easter-window {
@@ -781,16 +793,25 @@ body {
   box-shadow: var(--terminal-easter-shadow);
   color: var(--terminal-easter-fg);
   overflow: hidden;
-  transform: scale(0.95);
+  transform-origin: 50% 58%;
+  transform: translate3d(0, 18px, 0) scale(0.84);
   opacity: 0;
+  will-change: transform, opacity;
   transition:
-    transform var(--terminal-enter-ms) var(--ease-mechanical),
-    opacity var(--terminal-enter-ms) var(--ease-mechanical);
+    transform var(--terminal-swoosh-close-ms) var(--terminal-swoosh-close-ease),
+    opacity var(--terminal-swoosh-close-ms) var(--terminal-swoosh-close-ease);
 }
 
 .terminal-easter-backdrop[data-open="true"] .terminal-easter-window {
-  transform: scale(1);
+  transform: translate3d(0, 0, 0) scale(1);
   opacity: 1;
+  transition:
+    transform var(--terminal-swoosh-open-ms) var(--terminal-swoosh-ease),
+    opacity var(--terminal-swoosh-open-ms) var(--terminal-swoosh-ease);
+}
+
+[data-terminal-scroll-body] {
+  overscroll-behavior: contain;
 }
 
 .terminal-cursor-block {
@@ -800,6 +821,10 @@ body {
   vertical-align: -0.15em;
   background-color: var(--terminal-prompt-green);
   animation: terminal-cursor-blink 1.05s steps(1, end) infinite;
+}
+
+[data-recon-var] {
+  color: var(--terminal-var-pink);
 }
 
 /* GPU-composited initial states before Anime.js reveal runs (no clip-path over canvas) */
@@ -962,8 +987,13 @@ body {
 
   .terminal-easter-backdrop,
   .terminal-easter-window {
-    transition: none !important;
+    transition-duration: 0s !important;
     transform: none !important;
+    will-change: auto;
+  }
+
+  .terminal-easter-backdrop {
+    backdrop-filter: none !important;
   }
 
   .terminal-cursor-block {
