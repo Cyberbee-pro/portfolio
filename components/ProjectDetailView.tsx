@@ -20,6 +20,7 @@ import {
   ThreadsIcon,
   TwitterIcon,
 } from "@/components/ui/ProjectIcons";
+import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
 import { SkillLabel } from "@/components/ui/SkillLabel";
 import { useSideShutter } from "@/components/ui/SideShutterTransition";
 import { cacheProjectDetail } from "@/lib/portfolio-cache";
@@ -106,7 +107,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
     if (project.video) {
       tabs.push({ id: "video", label: "Video" });
     }
-    if (project.model3d) {
+    if (project.model3d?.url) {
       tabs.push({ id: "model3d", label: "3D" });
     }
     if (project.gallery.length > 0) {
@@ -118,10 +119,40 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
   const [selectedTab, setSelectedTab] = useState<MediaTabId | null>(
     availableTabs[0]?.id ?? null,
   );
+  const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
+  const [panelSettled, setPanelSettled] = useState(true);
   const activeTab =
     availableTabs.find((t) => t.id === selectedTab)?.id ??
     availableTabs[0]?.id ??
     null;
+
+  const switchToTab = (nextId: MediaTabId) => {
+    if (nextId === activeTab) return;
+    setHasSwitchedTab(true);
+    setPanelSettled(false);
+    setSelectedTab(nextId);
+  };
+
+  useEffect(() => {
+    if (!activeTab) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const settleMs = reduced
+      ? 0
+      : readCssDurationMs(
+          getComputedStyle(document.documentElement),
+          "--media-switch-ms",
+          280,
+        ) + 24;
+
+    const timer = window.setTimeout(() => {
+      setPanelSettled(true);
+      window.dispatchEvent(new Event("resize"));
+    }, settleMs);
+
+    return () => window.clearTimeout(timer);
+  }, [activeTab]);
 
   const handleTabKeyDown = (
     event: KeyboardEvent<HTMLElement>,
@@ -143,7 +174,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
     event.preventDefault();
     const targetTab = availableTabs[nextIndex];
     if (!targetTab) return;
-    setSelectedTab(targetTab.id);
+    switchToTab(targetTab.id);
     const nextBtn = tabListRef.current?.querySelector<HTMLElement>(
       `#media-tab-${targetTab.id}`,
     );
@@ -443,7 +474,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
                         tabIndex={isSelected ? 0 : -1}
                         active={isSelected}
                         data-media-tab={tab.id}
-                        onClick={() => setSelectedTab(tab.id)}
+                        onClick={() => switchToTab(tab.id)}
                         onKeyDown={(e) => handleTabKeyDown(e, idx)}
                       >
                         <span
@@ -473,51 +504,63 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
                   role="tabpanel"
                   aria-labelledby={`media-tab-${activeTab}`}
                   data-media-tabpanel={activeTab}
-                  className="w-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  className="w-full overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                 >
-                  {activeTab === "cover" && project.coverImage && (
-                    <figure className="w-full bg-[var(--bg-canvas)]">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={project.coverImage}
-                        alt={`${project.title} cover image`}
-                        onError={() => setCoverBroken(true)}
-                        className="block max-h-[34rem] w-full object-contain"
+                  <div
+                    key={activeTab}
+                    data-media-slide
+                    data-animate={hasSwitchedTab ? "true" : "false"}
+                    data-settled={panelSettled ? "true" : "false"}
+                    onAnimationEnd={() => {
+                      setPanelSettled(true);
+                      window.dispatchEvent(new Event("resize"));
+                    }}
+                    className="media-panel-slide w-full"
+                  >
+                    {activeTab === "cover" && project.coverImage && (
+                      <figure className="w-full bg-[var(--bg-canvas)]">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={project.coverImage}
+                          alt={`${project.title} cover image`}
+                          onError={() => setCoverBroken(true)}
+                          className="block max-h-[34rem] w-full object-contain"
+                        />
+                      </figure>
+                    )}
+
+                    {activeTab === "video" && project.video && (
+                      <video
+                        controls
+                        playsInline
+                        preload="metadata"
+                        poster={project.video.poster ?? undefined}
+                        src={project.video.url}
+                        className="block max-h-[34rem] w-full bg-[var(--bg-canvas)] object-contain"
                       />
-                    </figure>
-                  )}
+                    )}
 
-                  {activeTab === "video" && project.video && (
-                    <video
-                      controls
-                      playsInline
-                      preload="metadata"
-                      poster={project.video.poster ?? undefined}
-                      src={project.video.url}
-                      className="block max-h-[34rem] w-full bg-[var(--bg-canvas)] object-contain"
-                    />
-                  )}
+                    {activeTab === "model3d" && project.model3d?.url && (
+                      <Pragen3DShowcase
+                        asset={project.model3d}
+                        projectTitle={project.title}
+                        className="border-0"
+                      />
+                    )}
 
-                  {activeTab === "model3d" && project.model3d && (
-                    <Pragen3DShowcase
-                      asset={project.model3d}
-                      projectTitle={project.title}
-                      className="border-0"
-                    />
-                  )}
-
-                  {activeTab === "gallery" && project.gallery.length > 0 && (
-                    <div className="pt-3">
-                      <div className="flex items-center justify-between px-4 pb-1 font-mono text-xs text-[var(--text-muted)]">
-                        <span>Gallery</span>
-                        <span>Drag, scroll, or use arrow keys</span>
+                    {activeTab === "gallery" && project.gallery.length > 0 && (
+                      <div className="pt-3">
+                        <div className="flex items-center justify-between px-4 pb-1 font-mono text-xs text-[var(--text-muted)]">
+                          <span>Gallery</span>
+                          <span>Drag, scroll, or use arrow keys</span>
+                        </div>
+                        <ArcGallery
+                          key={`${project.slug}-gallery`}
+                          items={project.gallery}
+                        />
                       </div>
-                      <ArcGallery
-                        key={`${project.slug}-gallery`}
-                        items={project.gallery}
-                      />
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </>
             ) : (

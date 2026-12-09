@@ -32,8 +32,9 @@ export interface Project3DHotspot {
 }
 
 export interface Project3DAsset {
-  url: string | null;
-  frames: string[];
+  url: string;
+  initialRotation?: [number, number, number];
+  enableExplodedView?: boolean;
   hotspots: Project3DHotspot[];
 }
 
@@ -187,11 +188,20 @@ function asSafeHttpUrl(
     return raw;
   }
 
-  if (
-    !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) &&
-    /^(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:\/.*)?$/.test(raw)
-  ) {
-    raw = `https://${raw}`;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) && !raw.startsWith("//")) {
+    if (
+      /^(?:www\.)?[a-zA-Z0-9-]+\.(?:com|org|net|io|dev|ai|app|co|gg|me|xyz|in|edu|tv)(?:\/.*)?$/i.test(
+        raw,
+      )
+    ) {
+      raw = `https://${raw}`;
+    } else if (apiOrigin) {
+      try {
+        return new URL(raw.replace(/^\.\//, ""), apiOrigin).toString();
+      } catch {
+        return null;
+      }
+    }
   }
 
   try {
@@ -503,6 +513,25 @@ function parseVideoAsset(
   return { url: directUrl, poster };
 }
 
+const MODEL_3D_EXT_RE = /\.(?:glb|gltf)(?:$|\?)/i;
+
+function is3DAssetUrl(url: string): boolean {
+  return MODEL_3D_EXT_RE.test(url);
+}
+
+function parseInitialRotation(
+  value: unknown,
+): [number, number, number] | undefined {
+  if (!Array.isArray(value) || value.length < 3) return undefined;
+  const x = Number(value[0]);
+  const y = Number(value[1]);
+  const z = Number(value[2]);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+    return undefined;
+  }
+  return [x, y, z];
+}
+
 function parse3DAsset(
   value: unknown,
   apiOrigin?: string | null,
@@ -510,26 +539,27 @@ function parse3DAsset(
   if (!value) return null;
   if (typeof value === "string") {
     const url = asSafeHttpUrl(value, apiOrigin);
-    return url ? { url, frames: [], hotspots: [] } : null;
+    return url ? { url, hotspots: [] } : null;
   }
-  if (Array.isArray(value)) {
-    const frames = value
-      .map((entry) => asSafeHttpUrl(entry, apiOrigin))
-      .filter((entry): entry is string => entry !== null);
-    return frames.length > 0 ? { url: null, frames, hotspots: [] } : null;
-  }
-  if (typeof value === "object") {
+  if (typeof value === "object" && !Array.isArray(value)) {
     const obj = value as Record<string, unknown>;
     const url =
+      asSafeHttpUrl(obj.fileUrl, apiOrigin) ??
       asSafeHttpUrl(obj.url, apiOrigin) ??
       asSafeHttpUrl(obj.model, apiOrigin) ??
       asSafeHttpUrl(obj.modelUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.glbUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.gltfUrl, apiOrigin) ??
       asSafeHttpUrl(obj.glb, apiOrigin) ??
+      asSafeHttpUrl(obj.gltf, apiOrigin) ??
+      asSafeHttpUrl(obj.file, apiOrigin) ??
+      asSafeHttpUrl(obj.assetUrl, apiOrigin) ??
       asSafeHttpUrl(obj.src, apiOrigin);
-    const framesRaw = Array.isArray(obj.frames) ? obj.frames : [];
-    const frames = framesRaw
-      .map((entry) => asSafeHttpUrl(entry, apiOrigin))
-      .filter((entry): entry is string => entry !== null);
+    if (!url) return null;
+
+    const initialRotation = parseInitialRotation(obj.initialRotation);
+    const enableExplodedView = obj.enableExplodedView === true;
+
     const hotspotsRaw = Array.isArray(obj.hotspots) ? obj.hotspots : [];
     const hotspots: Project3DHotspot[] = [];
     hotspotsRaw.forEach((entry, index) => {
@@ -548,8 +578,48 @@ function parse3DAsset(
         z: typeof h.z === "number" && Number.isFinite(h.z) ? h.z : undefined,
       });
     });
-    if (!url && frames.length === 0) return null;
-    return { url, frames, hotspots };
+    return {
+      url,
+      initialRotation,
+      enableExplodedView,
+      hotspots,
+    };
+  }
+  return null;
+}
+
+function extract3DFromMediaList(
+  value: unknown,
+  apiOrigin?: string | null,
+): Project3DAsset | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  for (const entry of value) {
+    if (typeof entry === "string") {
+      const url = asSafeHttpUrl(entry, apiOrigin);
+      if (url && is3DAssetUrl(url)) {
+        return { url, hotspots: [] };
+      }
+      continue;
+    }
+    if (typeof entry === "object" && entry !== null) {
+      const obj = entry as Record<string, unknown>;
+      const entryType = asNonEmptyString(obj.type) ?? "";
+      const url =
+        asSafeHttpUrl(obj.fileUrl, apiOrigin) ??
+        asSafeHttpUrl(obj.url, apiOrigin) ??
+        asSafeHttpUrl(obj.modelUrl, apiOrigin) ??
+        asSafeHttpUrl(obj.glbUrl, apiOrigin) ??
+        asSafeHttpUrl(obj.gltfUrl, apiOrigin) ??
+        asSafeHttpUrl(obj.glb, apiOrigin) ??
+        asSafeHttpUrl(obj.gltf, apiOrigin) ??
+        asSafeHttpUrl(obj.src, apiOrigin) ??
+        asSafeHttpUrl(obj.file, apiOrigin);
+      if (url && (is3DAssetUrl(url) || /^(?:3d|model|glb|gltf)$/i.test(entryType))) {
+        return parse3DAsset({ ...obj, fileUrl: url }, apiOrigin);
+      }
+    }
   }
   return null;
 }
@@ -564,7 +634,7 @@ function parseGalleryEntries(
   value.forEach((entry, index) => {
     if (typeof entry === "string") {
       const image = asSafeHttpUrl(entry, apiOrigin);
-      if (image) {
+      if (image && !is3DAssetUrl(image)) {
         items.push({
           image,
           title: `${fallbackTitle} #${String(index + 1).padStart(2, "0")}`,
@@ -574,12 +644,15 @@ function parseGalleryEntries(
     }
     if (typeof entry !== "object" || entry === null) return;
     const obj = entry as Record<string, unknown>;
+    const entryType = asNonEmptyString(obj.type) ?? "";
     const image =
       asSafeHttpUrl(obj.image, apiOrigin) ??
       asSafeHttpUrl(obj.url, apiOrigin) ??
       asSafeHttpUrl(obj.src, apiOrigin) ??
       asSafeHttpUrl(obj.imageUrl, apiOrigin);
-    if (!image) return;
+    if (!image || is3DAssetUrl(image) || /^(?:3d|model|glb|gltf)$/i.test(entryType)) {
+      return;
+    }
     const title =
       asNonEmptyString(obj.title) ??
       asNonEmptyString(obj.label) ??
@@ -708,15 +781,33 @@ function parseSingleProject(
   const forkedFrom = parseForkedFrom(item.forkedFrom, apiOrigin);
   const contributors = parseContributors(item.contributors, apiOrigin);
   const video = parseVideoAsset(item.video, coverImage, apiOrigin);
-  const model3d = parse3DAsset(
-    item.model3d ??
+  const heuristic3DKey = Object.keys(item).find((k) =>
+    /^(?:3d|three_?d|model3?d?|glb|gltf)(?:_?(?:url|file|asset|model))?$/i.test(
+      k,
+    ),
+  );
+  const directModel3d = parse3DAsset(
+    item.threeDModel ??
+      item.model3d ??
       item["3d"] ??
+      item["3dModel"] ??
+      item.model3D ??
       item.threeD ??
-      item.threeDModel ??
       item.modelUrl ??
-      item.glb,
+      item.glbUrl ??
+      item.gltfUrl ??
+      item.glb ??
+      item.gltf ??
+      item.asset3d ??
+      (heuristic3DKey ? item[heuristic3DKey] : null),
     apiOrigin,
   );
+  const model3d =
+    directModel3d ??
+    extract3DFromMediaList(item.media, apiOrigin) ??
+    extract3DFromMediaList(item.assets, apiOrigin) ??
+    extract3DFromMediaList(item.files, apiOrigin) ??
+    null;
   const gallery = parseGalleryEntries(item.gallery, title, apiOrigin);
 
   const featured = item.featured === true;

@@ -232,6 +232,9 @@
   --project-detail-box-pad-x: 1.125rem;
   --project-detail-box-pad-y: 0.875rem;
   --project-viewer-min-h: clamp(20rem, 44vh, 28rem);
+  --media-switch-ms: 280ms;
+  --media-switch-ease: var(--ease-mechanical);
+  --media-switch-offset-x: 36px;
   --arc-gallery-height: 22rem;
   --tooltip-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
 
@@ -994,6 +997,27 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 .pragen-stage-frame {
   min-height: var(--project-viewer-min-h);
+  overscroll-behavior: contain;
+}
+
+@keyframes media-panel-enter-rtl {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--media-switch-offset-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.media-panel-slide[data-animate="true"] {
+  animation: media-panel-enter-rtl var(--media-switch-ms) var(--media-switch-ease) both;
+  will-change: transform, opacity;
+}
+
+.media-panel-slide[data-animate="true"][data-settled="true"] {
+  will-change: auto;
 }
 
 [data-recon-var] {
@@ -1185,5 +1209,13 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
   .shutter-loader-stage {
     transition: none !important;
+  }
+
+  .media-panel-slide,
+  .media-panel-slide[data-animate="true"] {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    will-change: auto;
   }
 }

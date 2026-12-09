@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { Project3DAsset, Project3DHotspot } from "@/lib/about-core";
 import { cn } from "@/lib/utils";
@@ -20,10 +21,10 @@ interface ProjectedHotspot {
 }
 
 /**
- * Self-contained `pragen-3d-showcase` interactive 3D / 360-degree viewer module.
- * Supports `.glb` Three.js WebGL orbital rotation (with damped momentum, wireframe/studio toggle,
- * technical grid backdrop, optional numbered `[+]` hotspots, and keyboard rotation) as well as
- * image-sequence turntables when `asset.frames` is provided.
+ * Self-contained `pragen-3d-showcase` interactive Three.js `.glb`/`.gltf` viewer module.
+ * Auto-centers and scales the loaded bounding box to fit the viewport and supports
+ * drag/touch 360° orbit, zoom, wireframe toggle, Night/Studio lighting, camera reset,
+ * keyboard controls, optional hotspots, and `prefers-reduced-motion`.
  */
 export function Pragen3DShowcase({
   asset,
@@ -35,10 +36,10 @@ export function Pragen3DShowcase({
 
   const [wireframe, setWireframe] = useState(false);
   const [nightMode, setNightMode] = useState(false);
+  const [exploded, setExploded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [activeHotspotIdx, setActiveHotspotIdx] = useState<number | null>(null);
-  const [frameIndex, setFrameIndex] = useState(0);
   const [projectedHotspots, setProjectedHotspots] = useState<
     ProjectedHotspot[]
   >([]);
@@ -46,15 +47,15 @@ export function Pragen3DShowcase({
   const controlsRef = useRef<{
     reset: () => void;
     nudge: (dyaw: number, dpitch: number) => void;
+    zoom: (delta: number) => void;
+    wake: () => void;
   } | null>(null);
 
-  const hasGlb = Boolean(asset.url);
-  const hasFrames = !hasGlb && asset.frames.length > 0;
   const wireframeRef = useRef(wireframe);
+  const explodedRef = useRef(exploded);
 
-  // WebGL GLTF 3D viewer mode (Option B from pragen-3d-showcase)
   useEffect(() => {
-    if (!hasGlb || !asset.url) return;
+    if (!asset.url) return;
     const container = stageRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
@@ -84,7 +85,7 @@ export function Pragen3DShowcase({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.1;
 
     const styles = getComputedStyle(document.documentElement);
     const readColor = (token: string, fallbackToken?: string) => {
@@ -100,22 +101,22 @@ export function Pragen3DShowcase({
 
     const keyLight = new THREE.DirectionalLight(
       readColor("--crt-key-light", "--ink-primary"),
-      2.2,
+      2.3,
     );
     keyLight.position.set(2.8, 3.4, 3.8);
     const fillLight = new THREE.DirectionalLight(
       readColor("--crt-fill-light", "--ink-secondary"),
-      0.9,
+      1.05,
     );
     fillLight.position.set(-2.4, 1.0, 2.8);
     const rimLight = new THREE.DirectionalLight(
       readColor("--accent-pink"),
-      1.6,
+      1.7,
     );
     rimLight.position.set(-2.5, 1.8, -3.0);
     const ambient = new THREE.AmbientLight(
       readColor("--crt-ambient-light", "--bg-surface"),
-      1.0,
+      1.15,
     );
     scene.add(ambient, keyLight, fillLight, rimLight);
 
@@ -123,7 +124,12 @@ export function Pragen3DShowcase({
     scene.add(pivot);
 
     let rootObj: THREE.Object3D | null = null;
-    const materialsList: THREE.MeshStandardMaterial[] = [];
+    const materialsList: Array<THREE.Material & { wireframe: boolean }> = [];
+    const explodeParts: Array<{
+      obj: THREE.Object3D;
+      basePos: THREE.Vector3;
+      dir: THREE.Vector3;
+    }> = [];
     const hotspotAnchors = asset.hotspots.map((hotspot, i) => {
       if (
         typeof hotspot.x === "number" &&
@@ -146,12 +152,19 @@ export function Pragen3DShowcase({
     };
     syncSize();
 
-    let yaw = -0.35;
-    let pitch = 0.2;
-    let targetYaw = yaw;
-    let targetPitch = pitch;
+    const initPitch = asset.initialRotation?.[0] ?? 0.2;
+    const initYaw = asset.initialRotation?.[1] ?? -0.35;
+    const initRoll = asset.initialRotation?.[2] ?? 0;
+
+    let yaw = initYaw;
+    let pitch = initPitch;
+    let targetYaw = initYaw;
+    let targetPitch = initPitch;
     let velYaw = 0;
     let velPitch = 0;
+    let distance = 3.6;
+    let targetDistance = distance;
+    let explodeProgress = 0;
     let isDragging = false;
     let dragPointerId = -1;
     let lastX = 0;
@@ -161,7 +174,8 @@ export function Pragen3DShowcase({
     let needsRender = true;
     const tempVec = new THREE.Vector3();
 
-    const clampPitch = (p: number) => Math.max(-0.85, Math.min(0.95, p));
+    const clampPitch = (p: number) => Math.max(-1.1, Math.min(1.1, p));
+    const clampDistance = (d: number) => Math.max(1.8, Math.min(6.4, d));
 
     const projectHotspots = () => {
       if (asset.hotspots.length === 0) return;
@@ -183,14 +197,22 @@ export function Pragen3DShowcase({
     };
 
     const drawFrame = () => {
+      if (canvas.width === 0 || canvas.height === 0) {
+        syncSize();
+      }
       for (const mat of materialsList) {
         if (mat.wireframe !== wireframeRef.current) {
           mat.wireframe = wireframeRef.current;
           mat.needsUpdate = true;
         }
       }
-      pivot.rotation.y = yaw;
-      pivot.rotation.x = pitch;
+      for (const part of explodeParts) {
+        part.obj.position
+          .copy(part.basePos)
+          .addScaledVector(part.dir, explodeProgress);
+      }
+      pivot.rotation.set(pitch, yaw, initRoll);
+      camera.position.set(0, 0.35 * (distance / 3.6), distance);
       camera.lookAt(0, 0, 0);
       renderer.render(scene, camera);
       projectHotspots();
@@ -213,18 +235,28 @@ export function Pragen3DShowcase({
 
       const dYaw = targetYaw - yaw;
       const dPitch = targetPitch - pitch;
+      const dDist = targetDistance - distance;
+      const targetExplode = explodedRef.current ? 1 : 0;
+      const dExplode = targetExplode - explodeProgress;
+
       if (reduced) {
         yaw = targetYaw;
         pitch = targetPitch;
+        distance = targetDistance;
+        explodeProgress = targetExplode;
       } else {
         yaw += dYaw * 0.16;
         pitch += dPitch * 0.16;
+        distance += dDist * 0.16;
+        explodeProgress += dExplode * 0.14;
       }
 
       if (
         needsRender ||
         Math.abs(dYaw) > 1e-4 ||
         Math.abs(dPitch) > 1e-4 ||
+        Math.abs(dDist) > 1e-4 ||
+        Math.abs(dExplode) > 1e-4 ||
         Math.abs(velYaw) > 1e-4 ||
         Math.abs(velPitch) > 1e-4
       ) {
@@ -245,8 +277,9 @@ export function Pragen3DShowcase({
 
     controlsRef.current = {
       reset: () => {
-        targetYaw = -0.35;
-        targetPitch = 0.2;
+        targetYaw = initYaw;
+        targetPitch = initPitch;
+        targetDistance = 3.6;
         velYaw = 0;
         velPitch = 0;
         wake();
@@ -256,6 +289,11 @@ export function Pragen3DShowcase({
         targetPitch = clampPitch(targetPitch + dpitch);
         wake();
       },
+      zoom: (delta: number) => {
+        targetDistance = clampDistance(targetDistance + delta);
+        wake();
+      },
+      wake,
     };
 
     const onDown = (e: PointerEvent) => {
@@ -289,11 +327,17 @@ export function Pragen3DShowcase({
       }
       wake();
     };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      targetDistance = clampDistance(targetDistance + e.deltaY * 0.0028);
+      wake();
+    };
 
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
     canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
 
     const ro = new ResizeObserver(() => {
       syncSize();
@@ -315,7 +359,11 @@ export function Pragen3DShowcase({
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath("/draco/gltf/");
     const loader = new GLTFLoader();
+    loader.setDRACOLoader(dracoLoader);
+    loader.setCrossOrigin("anonymous");
     loader.load(
       asset.url,
       (gltf) => {
@@ -337,16 +385,41 @@ export function Pragen3DShowcase({
         );
 
         rootObj.traverse((child) => {
-          if (!(child instanceof THREE.Mesh)) return;
-          const mats = Array.isArray(child.material)
-            ? child.material
-            : [child.material];
-          for (const mat of mats) {
-            if (mat instanceof THREE.MeshStandardMaterial) {
-              materialsList.push(mat);
+          if (child instanceof THREE.Mesh) {
+            const mats = Array.isArray(child.material)
+              ? child.material
+              : [child.material];
+            for (const mat of mats) {
+              if (mat && "wireframe" in mat) {
+                materialsList.push(mat as THREE.Material & { wireframe: boolean });
+              }
             }
           }
         });
+
+        if (asset.enableExplodedView) {
+          rootObj.updateMatrixWorld(true);
+          const partCenter = new THREE.Vector3();
+          const rootWorldBox = new THREE.Box3().setFromObject(rootObj);
+          const rootCenter = new THREE.Vector3();
+          rootWorldBox.getCenter(rootCenter);
+
+          rootObj.children.forEach((child, idx) => {
+            const cBox = new THREE.Box3().setFromObject(child);
+            cBox.getCenter(partCenter);
+            const dir = partCenter.clone().sub(rootCenter);
+            if (dir.lengthSq() < 1e-4) {
+              dir.set(0, (idx % 2 === 0 ? 1 : -1) * 0.35, 0);
+            } else {
+              dir.normalize().multiplyScalar(0.45 / scale);
+            }
+            explodeParts.push({
+              obj: child,
+              basePos: child.position.clone(),
+              dir,
+            });
+          });
+        }
 
         pivot.add(rootObj);
         setLoading(false);
@@ -374,6 +447,7 @@ export function Pragen3DShowcase({
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("wheel", onWheel);
       if (rootObj) {
         rootObj.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
@@ -382,34 +456,20 @@ export function Pragen3DShowcase({
         });
       }
       materialsList.forEach((m) => m.dispose());
+      dracoLoader.dispose();
       renderer.dispose();
     };
-  }, [asset.url, asset.hotspots, hasGlb]);
+  }, [asset.url, asset.initialRotation, asset.enableExplodedView, asset.hotspots]);
 
-  // Sync wireframe ref and trigger redraw when wireframe toggles
   useEffect(() => {
     wireframeRef.current = wireframe;
-    controlsRef.current?.nudge(0, 0);
+    controlsRef.current?.wake();
   }, [wireframe]);
 
-  // Image-sequence turntable controls when `asset.frames` is used
   useEffect(() => {
-    if (!hasFrames) return;
-    queueMicrotask(() => setLoading(false));
-    controlsRef.current = {
-      reset: () => setFrameIndex(0),
-      nudge: (dyaw: number) => {
-        const delta = dyaw > 0 ? 1 : -1;
-        setFrameIndex(
-          (prev) =>
-            (prev + delta + asset.frames.length) % asset.frames.length,
-        );
-      },
-    };
-    return () => {
-      controlsRef.current = null;
-    };
-  }, [hasFrames, asset.frames.length]);
+    explodedRef.current = exploded;
+    controlsRef.current?.wake();
+  }, [exploded]);
 
   const handleStageKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowRight") {
@@ -424,40 +484,18 @@ export function Pragen3DShowcase({
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       controlsRef.current?.nudge(0, 0.14);
+    } else if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      controlsRef.current?.zoom(-0.45);
+    } else if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      controlsRef.current?.zoom(0.45);
     } else if (event.key === "r" || event.key === "R") {
+      setExploded(false);
       controlsRef.current?.reset();
     } else if (event.key === "Escape") {
       setActiveHotspotIdx(null);
     }
-  };
-
-  const handleFramePointerDown = (
-    event: React.PointerEvent<HTMLDivElement>,
-  ) => {
-    if (!hasFrames || asset.frames.length <= 1) return;
-    const startX = event.clientX;
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    let lastPos = startX;
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - lastPos;
-      if (Math.abs(dx) >= 10) {
-        const step = dx > 0 ? 1 : -1;
-        setFrameIndex(
-          (prev) => (prev + step + asset.frames.length) % asset.frames.length,
-        );
-        lastPos = ev.clientX;
-      }
-    };
-    const onUp = (ev: PointerEvent) => {
-      target.removeEventListener("pointermove", onMove);
-      target.removeEventListener("pointerup", onUp);
-      if (target.hasPointerCapture(ev.pointerId)) {
-        target.releasePointerCapture(ev.pointerId);
-      }
-    };
-    target.addEventListener("pointermove", onMove);
-    target.addEventListener("pointerup", onUp);
   };
 
   const activeHotspot =
@@ -478,20 +516,44 @@ export function Pragen3DShowcase({
             aria-hidden="true"
             className="inline-block size-2 bg-[var(--accent-pink)]"
           />
-          <span>360 view</span>
+          <span>3D object</span>
           <span aria-hidden="true">·</span>
           <span>Drag or Arrow keys to rotate</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {hasGlb && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-label="Zoom out 3D model"
+            onClick={() => controlsRef.current?.zoom(0.45)}
+            className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-pink)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+          >
+            -
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in 3D model"
+            onClick={() => controlsRef.current?.zoom(-0.45)}
+            className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-pink)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => setWireframe((w) => !w)}
+            aria-pressed={wireframe}
+            className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-pink)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+          >
+            {wireframe ? "Solid" : "Wireframe"}
+          </button>
+          {asset.enableExplodedView && (
             <button
               type="button"
-              onClick={() => setWireframe((w) => !w)}
-              aria-pressed={wireframe}
+              onClick={() => setExploded((v) => !v)}
+              aria-pressed={exploded}
               className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-pink)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
             >
-              {wireframe ? "Solid" : "Wireframe"}
+              {exploded ? "Assemble" : "Explode"}
             </button>
           )}
           <button
@@ -504,7 +566,10 @@ export function Pragen3DShowcase({
           </button>
           <button
             type="button"
-            onClick={() => controlsRef.current?.reset()}
+            onClick={() => {
+              setExploded(false);
+              controlsRef.current?.reset();
+            }}
             className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent-pink)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
           >
             Reset
@@ -516,26 +581,14 @@ export function Pragen3DShowcase({
         ref={stageRef}
         tabIndex={0}
         onKeyDown={handleStageKeyDown}
-        onPointerDown={hasFrames ? handleFramePointerDown : undefined}
         data-night={nightMode ? "true" : "false"}
-        aria-label={`Interactive 3D viewer for ${projectTitle}. Press Arrow keys to rotate, R to reset.`}
+        aria-label={`Interactive 3D viewer for ${projectTitle}. Press Arrow keys to rotate, plus or minus to zoom, R to reset.`}
         className="pragen-stage-frame pragen-technical-backdrop relative flex w-full cursor-grab items-center justify-center overflow-hidden active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
       >
-        {hasGlb && (
-          <canvas
-            ref={canvasRef}
-            className="absolute inset-0 h-full w-full touch-none"
-          />
-        )}
-
-        {hasFrames && asset.frames[frameIndex] && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={asset.frames[frameIndex]}
-            alt={`${projectTitle} 360 frame ${frameIndex + 1}`}
-            className="pointer-events-none h-full max-h-[26rem] w-full object-contain select-none"
-          />
-        )}
+        <canvas
+          ref={canvasRef}
+          className="absolute inset-0 h-full w-full touch-none"
+        />
 
         {loading && !loadError && (
           <div className="relative z-10 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-[var(--text-muted)]">
@@ -549,26 +602,25 @@ export function Pragen3DShowcase({
           </div>
         )}
 
-        {hasGlb &&
-          projectedHotspots.map((item, idx) =>
-            item.visible ? (
-              <button
-                key={item.hotspot.id}
-                type="button"
-                aria-label={`Inspect ${item.hotspot.label}`}
-                aria-expanded={activeHotspotIdx === idx}
-                onClick={() =>
-                  setActiveHotspotIdx((prev) => (prev === idx ? null : idx))
-                }
-                style={{
-                  transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
-                }}
-                className="absolute top-0 left-0 z-20 border border-[var(--accent-pink)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)] transition-colors hover:bg-[var(--accent-pink)] hover:text-[var(--bg-canvas)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
-              >
-                {activeHotspotIdx === idx ? `[-]` : `[+${idx + 1}]`}
-              </button>
-            ) : null,
-          )}
+        {projectedHotspots.map((item, idx) =>
+          item.visible ? (
+            <button
+              key={item.hotspot.id}
+              type="button"
+              aria-label={`Inspect ${item.hotspot.label}`}
+              aria-expanded={activeHotspotIdx === idx}
+              onClick={() =>
+                setActiveHotspotIdx((prev) => (prev === idx ? null : idx))
+              }
+              style={{
+                transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
+              }}
+              className="absolute top-0 left-0 z-20 border border-[var(--accent-pink)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-primary)] transition-colors hover:bg-[var(--accent-pink)] hover:text-[var(--bg-canvas)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+            >
+              {activeHotspotIdx === idx ? `[-]` : `[+${idx + 1}]`}
+            </button>
+          ) : null,
+        )}
 
         {activeHotspot && (
           <div
