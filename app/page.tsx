@@ -3,6 +3,7 @@ import {
   getPublicProjects,
   getPublicSiteConfig,
   getPublicSkills,
+  resolveProjectsMetadata,
 } from "@/lib/about-core";
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
@@ -19,8 +20,13 @@ async function PortfolioEntry() {
     return <ConfigErrorScreen reason={result.reason} />;
   }
 
-  const resolvedProjects =
+  const rawProjects =
     projects.length > 0 ? projects : (result.config.projects ?? []);
+  const resolvedProjects = resolveProjectsMetadata(
+    rawProjects,
+    skills,
+    result.config.name,
+  );
 
   return (
     <HeroRevealStage

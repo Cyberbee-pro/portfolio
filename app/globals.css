@@ -37,7 +37,7 @@
   --crt-fill-light: #c8b8c2;
   --crt-ambient-light: #2b2328;
   --crt-model-extent: 2.1;
-  --crt-camera-z: 4.9;
+  --crt-camera-z: 3.5;
   --crt-screen-center-y: 0.14;
   --crt-dolly-end-z: 1.55;
   --crt-hover-radius-factor: 0.55;
@@ -109,7 +109,7 @@
   --glyph-cell: 15;
 
   /* Scroll runway (Page 1 CRT entry -> Page 2 Skills -> Page 3 Projects) */
-  --scroll-runway-height: 680dvh;
+  --scroll-runway-height: 440dvh;
 
   /* Bottom-to-top dual-layer page wipe & section shell tokens */
   --page-wipe-lead-delay-ms: 90ms;
@@ -121,7 +121,7 @@
   --projects-page-z: 40;
 
   /* PixelSkillsBanner pastel-neon mosaic header tokens */
-  --pixel-banner-height: 16.5rem;
+  --pixel-banner-height: 13.5rem;
   --pixel-banner-cell-px: 8;
   --pixel-banner-subdivisions: 2;
   --pixel-banner-gap-px: 1;
@@ -135,8 +135,8 @@
   --pixel-banner-hover-radius: 3.5;
   --pixel-banner-shimmer-speed: 0.75;
   --pixel-banner-ripple-ms: 680;
-  --pixel-banner-rain-duration-ms: 850ms;
-  --pixel-banner-rain-stagger-ms: 240ms;
+  --pixel-banner-rain-duration-ms: 520ms;
+  --pixel-banner-rain-stagger-ms: 140ms;
   --pixel-banner-rain-drop-px: 220px;
   --pixel-banner-drip-count: 18;
   --pixel-banner-drip-speed: 1.15;
@@ -171,49 +171,72 @@
   --split-gap: 1.5rem;
   --crt-min-height-mobile: 20rem;
   --crt-min-height-desktop: 30rem;
-  --crt-desktop-width: 27rem;
+  --crt-desktop-width: 34rem;
 
   /* Compact Typography & Golden Ratio (phi = 1.618) */
   --phi: 1.618;
   --type-ratio-phi: 1.618;
   --font-mono-stack: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --title-size: clamp(2.25rem, 4vw, 3.75rem);
+  --hero-title-size: clamp(3.15rem, 5.6vw, 5.25rem);
   --prompt-size: calc(var(--title-size) / (var(--phi) * var(--phi)));
   --prompt-gap: calc(var(--shadow-offset-y) + (var(--title-size) / var(--phi)));
 
   /* SkillsSection & SkillLabel tokens */
   --skills-section-max-w: 72rem;
-  --skills-grid-gap: 1.75rem;
-  --skills-top-gap: 1.5rem;
-  --skills-badge-gap: 1rem;
+  --skills-grid-gap: 1.125rem;
+  --skills-top-gap: 1rem;
+  --skills-bottom-pad: 1rem;
+  --skills-badge-gap: 0.75rem;
   --skills-grid-cell: 24px;
-  --skill-label-pad-x: 1rem;
-  --skill-label-pad-y: 0.625rem;
+  --skill-label-pad-x: 0.75rem;
+  --skill-label-pad-y: 0.5rem;
   --skill-shadow-x: calc(var(--shadow-offset-x) * 0.5);
   --skill-shadow-y: calc(var(--shadow-offset-y) * 0.5);
   --skill-category-size: calc(1rem * var(--type-ratio-phi));
   --skill-name-size: clamp(1rem, 1.15vw, 1.125rem);
   --skill-index-size: 0.75rem;
   --skill-enter-y: 20;
-  --skill-enter-ms: 340;
-  --skill-stagger-ms: 28;
-  --skills-post-rain-delay-ms: 60ms;
+  --skill-enter-ms: 240;
+  --skill-stagger-ms: 20;
+  --skills-post-rain-delay-ms: 30ms;
 
   /* ProjectsSection & ProjectCard print-press tokens */
-  --projects-section-max-w: 72rem;
-  --projects-grid-gap: 1.75rem;
-  --projects-header-gap: 1.5rem;
-  --projects-cards-gap: 2rem;
+  --projects-section-max-w: 76rem;
+  --projects-grid-gap: 1.25rem;
+  --projects-header-gap: 1.25rem;
+  --projects-cards-gap: 1.5rem;
   --projects-heading-size: calc(var(--skill-category-size) * var(--type-ratio-phi));
   --project-title-size: calc(1rem * var(--type-ratio-phi));
   --project-body-size: 0.9375rem;
   --project-meta-size: 0.75rem;
-  --project-card-pad: 1.25rem;
+  --project-card-pad: 1rem;
   --project-shadow-x: calc(var(--shadow-offset-x) * 0.55);
   --project-shadow-y: calc(var(--shadow-offset-y) * 0.55);
   --project-enter-y: 22;
   --project-enter-ms: 340;
   --project-stagger-ms: 48;
+
+  /* Side-shutter navigation transition, Detail Page, ArcGallery & AnimatedTooltip tokens */
+  --shutter-wipe-ms: 320ms;
+  --shutter-reveal-ms: 340ms;
+  --shutter-loader-hold-ms: 160ms;
+  --shutter-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --shutter-z: 75;
+  --ascii-backdrop-color: var(--ink-secondary);
+  --ascii-backdrop-accent: var(--accent-pink);
+  --ascii-backdrop-opacity: 0.78;
+  --project-detail-max-w: 80rem;
+  --project-detail-gap: 2.5rem;
+  --project-detail-title-size: clamp(2rem, 3.6vw, 3.25rem);
+  --project-detail-box-pad-x: 1.125rem;
+  --project-detail-box-pad-y: 0.875rem;
+  --project-viewer-min-h: clamp(20rem, 44vh, 28rem);
+  --media-switch-ms: 280ms;
+  --media-switch-ease: var(--ease-mechanical);
+  --media-switch-offset-x: 36px;
+  --arc-gallery-height: 22rem;
+  --tooltip-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
 
   /* VisitorReconModal macOS bash terminal Easter egg tokens */
   --terminal-easter-backdrop: rgba(6, 6, 8, 0.72);
@@ -305,6 +328,12 @@
     --burin-stage-size: min(38vw, 66dvh);
     --burin-card-pad-x: var(--card-pad-x);
     --burin-card-pad-y: var(--card-pad-y);
+    --skills-grid-gap: 1.375rem;
+    --skills-top-gap: 1.25rem;
+    --skills-bottom-pad: 1.25rem;
+    --skills-badge-gap: 0.875rem;
+    --skill-label-pad-x: 1rem;
+    --skill-label-pad-y: 0.625rem;
     --pixel-banner-height: 21rem;
     --pixel-banner-subdivisions: 2;
   }
@@ -351,7 +380,7 @@ body {
 
 @media (min-width: 1024px) {
   .welcome-split {
-    grid-template-columns: 1fr 1.618fr;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.618fr);
     gap: calc(var(--split-gap) * var(--phi));
   }
 
@@ -598,21 +627,52 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   transition: transform var(--card-hover-ms) var(--ease-mechanical);
 }
 
+.skill-label-card[data-block="true"] {
+  display: flex;
+  width: 100%;
+}
+
+.skill-label-card[data-block="true"] .skill-label-fg {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  padding: var(--project-detail-box-pad-y) var(--project-detail-box-pad-x);
+}
+
+.skill-label-card[data-mirrored="true"] .skill-label-pink {
+  left: calc(var(--skill-shadow-x) * -1);
+  top: var(--skill-shadow-y);
+}
+
+.skill-label-card[data-active="true"] .skill-label-fg {
+  border-color: var(--accent-pink);
+  transform: translate3d(calc(var(--card-hover-shift) * 0.5), calc(var(--card-hover-shift) * 0.5), 0);
+}
+
+.skill-label-card[data-interactive="true"]:focus-visible {
+  outline: 2px solid var(--accent-pink);
+  outline-offset: 4px;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .skill-label-card:hover .skill-label-fg {
     transform: translate3d(var(--card-hover-shift), var(--card-hover-shift), 0);
   }
+
+  .skill-label-card[data-mirrored="true"]:hover .skill-label-fg {
+    transform: translate3d(calc(var(--card-hover-shift) * -1), var(--card-hover-shift), 0);
+  }
 }
 
-[data-skill-category],
-[data-skill-label] {
+[data-skills-section] [data-skill-category],
+[data-skills-section] [data-skill-label] {
   opacity: 0;
   transform: translate3d(0, calc(var(--skill-enter-y) * 1px), 0);
   pointer-events: none;
 }
 
-[data-skill-category][data-revealed="true"],
-[data-skill-label][data-revealed="true"] {
+[data-skills-section] [data-skill-category][data-revealed="true"],
+[data-skills-section] [data-skill-label][data-revealed="true"] {
   opacity: 1;
   transform: none;
   pointer-events: auto;
@@ -642,8 +702,14 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   height: 100%;
   width: 100%;
   overflow-y: auto;
-  overflow-x: clip;
+  overflow-x: hidden;
+  overscroll-behavior-y: auto;
   background-color: transparent;
+}
+
+.project-detail-pane {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-subtle) var(--bg-canvas);
 }
 
 .projects-header-stack {
@@ -720,13 +786,13 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 }
 
 .project-card-media img {
-  filter: grayscale(100%) contrast(1.08);
-  transition: filter var(--card-hover-ms) var(--ease-mechanical);
+  display: block;
+  transition: transform var(--card-hover-ms) var(--ease-mechanical);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .project-card:hover .project-card-media img {
-    filter: grayscale(0%) contrast(1.04);
+    transform: scale(1.02);
   }
 }
 
@@ -738,7 +804,9 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 }
 
 [data-projects-header][data-revealed="true"],
-[data-project-card][data-revealed="true"] {
+[data-project-card][data-revealed="true"],
+[data-projects-page-shell][data-instant-reveal="true"] [data-projects-header],
+[data-projects-page-shell][data-instant-reveal="true"] [data-project-card] {
   opacity: 1;
   transform: none;
   pointer-events: auto;
@@ -829,6 +897,127 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   vertical-align: -0.15em;
   background-color: var(--terminal-prompt-green);
   animation: terminal-cursor-blink 1.05s steps(1, end) infinite;
+}
+
+/* Horizontal side-shutter page transition (left->right forward, right->left reverse) */
+.side-shutter-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--shutter-z);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.side-shutter-overlay[data-shutter-active="true"] {
+  pointer-events: auto;
+}
+
+.side-shutter-layer {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+.side-shutter-pink {
+  z-index: 1;
+  background-color: var(--accent-pink);
+  transform: translate3d(-101%, 0, 0);
+}
+
+.side-shutter-black {
+  z-index: 2;
+  background-color: var(--bg-canvas);
+  transform: translate3d(-101%, 0, 0);
+}
+
+.side-shutter-overlay[data-shutter-dir="reverse"] .side-shutter-pink,
+.side-shutter-overlay[data-shutter-dir="reverse"] .side-shutter-black {
+  transform: translate3d(101%, 0, 0);
+}
+
+.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-pink,
+.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-pink {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--shutter-wipe-ms) var(--shutter-ease) 0ms;
+}
+
+.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-black,
+.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-black {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--shutter-wipe-ms) var(--shutter-ease) 55ms;
+}
+
+.shutter-loader-stage {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--loader-gap);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.shutter-loader-stage[data-visible="true"] {
+  opacity: 1;
+}
+
+.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="forward"] .side-shutter-pink {
+  transform: translate3d(101%, 0, 0);
+  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) 45ms;
+}
+
+.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="forward"] .side-shutter-black {
+  transform: translate3d(101%, 0, 0);
+  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) 0ms;
+}
+
+.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="reverse"] .side-shutter-pink {
+  transform: translate3d(-101%, 0, 0);
+  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) 45ms;
+}
+
+.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="reverse"] .side-shutter-black {
+  transform: translate3d(-101%, 0, 0);
+  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) 0ms;
+}
+
+/* Pragen3DShowcase technical backdrop & hotspot chrome */
+.pragen-technical-backdrop {
+  background-image:
+    linear-gradient(to right, var(--border-hairline) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border-hairline) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.pragen-technical-backdrop[data-night="true"] {
+  background-color: var(--bg-surface);
+}
+
+.pragen-stage-frame {
+  min-height: var(--project-viewer-min-h);
+  overscroll-behavior: contain;
+}
+
+@keyframes media-panel-enter-rtl {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--media-switch-offset-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.media-panel-slide[data-animate="true"] {
+  animation: media-panel-enter-rtl var(--media-switch-ms) var(--media-switch-ease) both;
+  will-change: transform, opacity;
+}
+
+.media-panel-slide[data-animate="true"][data-settled="true"] {
+  will-change: auto;
 }
 
 [data-recon-var] {
@@ -971,10 +1160,12 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
     transition: none !important;
   }
 
-  [data-skill-category],
-  [data-skill-label],
+  [data-skills-section] [data-skill-category],
+  [data-skills-section] [data-skill-label],
   .skill-label-fg,
   .skill-label-card:hover .skill-label-fg,
+  .skill-label-card[data-mirrored="true"]:hover .skill-label-fg,
+  .skill-label-card[data-active="true"] .skill-label-fg,
   [data-projects-header],
   [data-project-card],
   .project-card-fg,
@@ -1009,5 +1200,22 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   .terminal-cursor-block {
     animation: none !important;
     opacity: 1;
+  }
+
+  .side-shutter-layer {
+    transition-duration: 0s !important;
+    will-change: auto;
+  }
+
+  .shutter-loader-stage {
+    transition: none !important;
+  }
+
+  .media-panel-slide,
+  .media-panel-slide[data-animate="true"] {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    will-change: auto;
   }
 }

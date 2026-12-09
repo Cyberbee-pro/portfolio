@@ -247,7 +247,7 @@ export function CrtMonitorStage({
     const ambientColor = readCssColor(styles, "--crt-ambient-light");
     const pinkRimColor = readCssColor(styles, "--accent-pink");
     const targetExtent = readCssNumber(styles, "--crt-model-extent", 2.1);
-    const cameraZ = readCssNumber(styles, "--crt-camera-z", 4.9);
+    const cameraZ = readCssNumber(styles, "--crt-camera-z", 3.5);
     const screenTargetYToken = readCssNumber(
       styles,
       "--crt-screen-center-y",

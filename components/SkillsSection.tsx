@@ -128,17 +128,17 @@ export function SkillsSection({
     const rainDurationMs = readCssDurationMs(
       styles,
       "--pixel-banner-rain-duration-ms",
-      850,
+      520,
     );
     const rainStaggerMs = readCssDurationMs(
       styles,
       "--pixel-banner-rain-stagger-ms",
-      240,
+      140,
     );
     const postRainDelayMs = readCssDurationMs(
       styles,
       "--skills-post-rain-delay-ms",
-      60,
+      30,
     );
 
     const timer = window.setTimeout(() => {
@@ -210,7 +210,7 @@ export function SkillsSection({
         readCssFloat(styles, "--ease-mechanical-p4", 1),
       );
       const enterY = readCssFloat(styles, "--skill-enter-y", 20);
-      const exitMs = Math.round(readCssFloat(styles, "--skill-enter-ms", 340) * 0.55);
+      const exitMs = Math.round(readCssFloat(styles, "--skill-enter-ms", 240) * 0.55);
 
       const tl = createTimeline({
         defaults: { ease },
@@ -257,12 +257,12 @@ export function SkillsSection({
       readCssFloat(styles, "--ease-mechanical-p4", 1),
     );
     const enterY = readCssFloat(styles, "--skill-enter-y", 20);
-    const enterMs = readCssFloat(styles, "--skill-enter-ms", 340);
-    const staggerMs = readCssFloat(styles, "--skill-stagger-ms", 28);
+    const enterMs = readCssFloat(styles, "--skill-enter-ms", 240);
+    const staggerMs = readCssFloat(styles, "--skill-stagger-ms", 20);
     const postRainDelayMs = readCssDurationMs(
       styles,
       "--skills-post-rain-delay-ms",
-      60,
+      30,
     );
 
     setRevealed(false);
@@ -314,7 +314,7 @@ export function SkillsSection({
           />
         </div>
 
-        <div className="relative z-10 mx-auto w-full max-w-[var(--skills-section-max-w)] px-[var(--stage-inset)] pt-[var(--skills-top-gap)] pb-[var(--frame-pad)]">
+        <div className="relative z-10 mx-auto w-full max-w-[var(--skills-section-max-w)] px-[var(--stage-inset)] pt-[var(--skills-top-gap)] pb-[var(--skills-bottom-pad)]">
           {skills.length === 0 ? (
             <p className="font-mono text-sm text-[var(--text-muted)]">
               No skills configured in service.

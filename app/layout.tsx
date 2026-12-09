@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Pixelify_Sans, Space_Grotesk } from "next/font/google";
 import { TabPresenceHead } from "@/components/TabPresenceHead";
+import { SideShutterProvider } from "@/components/ui/SideShutterTransition";
 import "./globals.css";
 
 const pixelifySans = Pixelify_Sans({
@@ -33,7 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full bg-[var(--bg-canvas)] font-sans text-[var(--ink-primary)]">
         <TabPresenceHead />
-        {children}
+        <SideShutterProvider>{children}</SideShutterProvider>
       </body>
     </html>
   );

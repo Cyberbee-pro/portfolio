@@ -21,7 +21,12 @@ import { ProjectsSection } from "@/components/ProjectsSection";
 import { SkillsSection } from "@/components/SkillsSection";
 import { VisitorReconModal } from "@/components/ui/VisitorReconModal";
 import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
-import { acquireScrollLock } from "@/lib/scroll-lock";
+import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
+import { persistPortfolioCache } from "@/lib/portfolio-cache";
+import {
+  acquireScrollLock,
+  releaseAllScrollLocks,
+} from "@/lib/scroll-lock";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -41,6 +46,10 @@ export function HeroRevealStage({
   projects,
   children,
 }: HeroRevealStageProps) {
+  useEffect(() => {
+    persistPortfolioCache(siteConfig, skills, projects);
+  }, [siteConfig, skills, projects]);
+
   const runnerRef = useRef<HTMLDivElement | null>(null);
   const runnerTextRef = useRef<HTMLSpanElement | null>(null);
   const runnerFillRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +87,7 @@ export function HeroRevealStage({
   const [prevCanTriggerRecon, setPrevCanTriggerRecon] = useState(false);
   const bioHostRef = useRef<HTMLDivElement | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const returningToProjectsRef = useRef(false);
 
   const canTriggerRecon = isScreenActive && !isNextPageActive;
   if (canTriggerRecon !== prevCanTriggerRecon) {
@@ -202,8 +212,53 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
+    let isReturningToProjects = false;
+    try {
+      if (window.sessionStorage.getItem("portfolio:return-target") === "projects") {
+        window.sessionStorage.removeItem("portfolio:return-target");
+        isReturningToProjects = true;
+      }
+    } catch {
+      isReturningToProjects = false;
+    }
+
+    returningToProjectsRef.current = isReturningToProjects;
+
     if ("scrollRestoration" in window.history) {
       window.history.scrollRestoration = "manual";
+    }
+
+    if (isReturningToProjects) {
+      hasExpandedRef.current = true;
+      isCompiledRef.current = true;
+      targetProgressRef.current = 100;
+
+      if (runnerRef.current) {
+        runnerRef.current.dataset.done = "true";
+      }
+      if (projectsPageShellRef.current) {
+        projectsPageShellRef.current.dataset.instantReveal = "true";
+        projectsPageShellRef.current.dataset.active = "true";
+        projectsPageShellRef.current.style.pointerEvents = "auto";
+      }
+      const revealEls = [
+        frameRef.current,
+        pinkLayerRef.current,
+        blackLayerRef.current,
+        promptRef.current,
+        crtWrapperRef.current?.querySelector<HTMLElement>("[data-crt-stage]"),
+      ];
+      for (const el of revealEls) {
+        if (el) el.dataset.revealed = "true";
+      }
+
+      releaseAllScrollLocks();
+
+      queueMicrotask(() => {
+        setHeroRevealed(true);
+        setIsLoaderBlocking(false);
+      });
+      return;
     }
 
     let userScrolled = false;
@@ -249,11 +304,12 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    if (!isLoaderBlocking) return;
+    if (!isLoaderBlocking || returningToProjectsRef.current) return;
     return acquireScrollLock({ pinToTop: true });
   }, [isLoaderBlocking]);
 
   useEffect(() => {
+    if (hasExpandedRef.current) return;
     let rafId: number | null = null;
     let settleBeatTimerId: number | null = null;
     let displayValue = 0;
@@ -399,7 +455,7 @@ export function HeroRevealStage({
       return Math.min(1, Math.max(0, -rect.top / maxScroll));
     };
 
-    const applyScrollProgress = (p: number) => {
+    const applyScrollProgress = (p: number, immediate = false) => {
       const entryProgress = Math.min(1, Math.max(0, p / 0.38));
       const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.4) / 0.14));
       const nextPageProgress = Math.min(1, Math.max(0, (p - 0.56) / 0.12));
@@ -464,12 +520,12 @@ export function HeroRevealStage({
         }
       };
 
-      if (isExitingToNext !== isWipeTriggered) {
+      if (isExitingToNext !== isWipeTriggered || immediate) {
         isWipeTriggered = isExitingToNext;
         clearNextPageTimer();
 
         if (isExitingToNext) {
-          if (wipeTotalMs <= 0) {
+          if (wipeTotalMs <= 0 || immediate) {
             setNextPageState(true);
           } else {
             nextPageTimerId = window.setTimeout(() => {
@@ -491,18 +547,21 @@ export function HeroRevealStage({
       const setProjectsPageState = (next: boolean) => {
         projectsPageShellEl.dataset.active = next ? "true" : "false";
         projectsPageShellEl.style.pointerEvents = next ? "auto" : "none";
+        if (!next) {
+          delete projectsPageShellEl.dataset.instantReveal;
+        }
         if (next !== isProjectsActiveRef.current) {
           isProjectsActiveRef.current = next;
           setIsProjectsActive(next);
         }
       };
 
-      if (isExitingToProjects !== isProjectsWipeTriggered) {
+      if (isExitingToProjects !== isProjectsWipeTriggered || immediate) {
         isProjectsWipeTriggered = isExitingToProjects;
         clearProjectsPageTimer();
 
         if (isExitingToProjects) {
-          if (wipeTotalMs <= 0) {
+          if (wipeTotalMs <= 0 || immediate) {
             setProjectsPageState(true);
           } else {
             projectsPageTimerId = window.setTimeout(() => {
@@ -583,14 +642,38 @@ export function HeroRevealStage({
     });
     resizeObserver.observe(runwayEl);
 
-    targetScroll = computeScrollProgress();
-    smoothedScroll = targetScroll;
-    applyScrollProgress(smoothedScroll);
+    let returnAlignRaf = 0;
+    if (returningToProjectsRef.current) {
+      const snapToProjects = () => {
+        releaseAllScrollLocks();
+        const maxScroll = Math.max(1, runwayEl.offsetHeight - window.innerHeight);
+        const projectsEntryP = 0.96;
+        window.scrollTo({
+          top: Math.round(maxScroll * projectsEntryP),
+          left: 0,
+          behavior: "instant",
+        });
+        targetScroll = projectsEntryP;
+        smoothedScroll = projectsEntryP;
+        applyScrollProgress(projectsEntryP, true);
+      };
+      snapToProjects();
+      // Re-align once next frame settles so browser scroll restoration cannot pull back up
+      returnAlignRaf = window.requestAnimationFrame(() => {
+        snapToProjects();
+        returningToProjectsRef.current = false;
+      });
+    } else {
+      targetScroll = computeScrollProgress();
+      smoothedScroll = targetScroll;
+      applyScrollProgress(smoothedScroll);
+    }
 
     window.addEventListener("scroll", syncScrollTarget, { passive: true });
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      if (returnAlignRaf) window.cancelAnimationFrame(returnAlignRaf);
       stopScrollLoop();
       clearNextPageTimer();
       clearProjectsPageTimer();
@@ -678,15 +761,11 @@ export function HeroRevealStage({
         aria-label="Loading 3D stage"
         className="loader-runner"
       >
-        <span
-          ref={runnerTextRef}
-          className="font-pixel text-[length:var(--loader-size)] leading-none tracking-[-0.02em] text-[var(--ink-primary)] [font-variant-numeric:tabular-nums]"
-        >
-          0%
-        </span>
-        <div className="loader-track" aria-hidden="true">
-          <div ref={runnerFillRef} className="loader-fill" />
-        </div>
+        <ProgressLoaderReadout
+          initialPercent={0}
+          textRef={runnerTextRef}
+          fillRef={runnerFillRef}
+        />
       </div>
 
       <div ref={runwayRef} className="hero-scroll-runway">
@@ -745,7 +824,7 @@ export function HeroRevealStage({
                     data-hero-black-layer
                     className="hero-card-black"
                   >
-                    <h1 className="font-pixel text-[length:var(--title-size)] font-medium leading-[1.1] tracking-[-0.02em] text-[var(--ink-primary)]">
+                    <h1 className="font-pixel text-[length:var(--hero-title-size)] font-medium leading-[1.1] tracking-[-0.02em] text-[var(--ink-primary)]">
                       <span className="block">Hi</span>
                       <span className="block">I&apos;m {siteConfig.name}</span>
                     </h1>
