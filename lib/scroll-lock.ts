@@ -185,3 +185,16 @@ export function acquireScrollLock(options: ScrollLockOptions = {}): () => void {
     }
   };
 }
+
+/** Force-clears every active document scroll lock (used when bypassing the boot loader on in-app return). */
+export function releaseAllScrollLocks(): void {
+  activeLocks.length = 0;
+  releaseRootLock();
+  const html = document.documentElement;
+  const body = document.body;
+  html.style.overflow = "";
+  html.style.overscrollBehavior = "";
+  body.style.overflow = "";
+  body.style.overscrollBehavior = "";
+  body.style.paddingRight = "";
+}

@@ -163,13 +163,15 @@ function asSafeHttpUrl(
   value: unknown,
   apiOrigin?: string | null,
 ): string | null {
-  const raw =
+  let raw =
     asNonEmptyString(value) ??
     (typeof value === "object" && value !== null
       ? (asNonEmptyString((value as Record<string, unknown>).url) ??
         asNonEmptyString((value as Record<string, unknown>).src) ??
         asNonEmptyString((value as Record<string, unknown>).secure_url) ??
-        asNonEmptyString((value as Record<string, unknown>).href))
+        asNonEmptyString((value as Record<string, unknown>).href) ??
+        asNonEmptyString((value as Record<string, unknown>).link) ??
+        asNonEmptyString((value as Record<string, unknown>).value))
       : null);
   if (!raw) return null;
 
@@ -185,6 +187,13 @@ function asSafeHttpUrl(
     return raw;
   }
 
+  if (
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) &&
+    /^(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:\/.*)?$/.test(raw)
+  ) {
+    raw = `https://${raw}`;
+  }
+
   try {
     const parsed = new URL(raw);
     return parsed.protocol === "http:" || parsed.protocol === "https:"
@@ -192,6 +201,23 @@ function asSafeHttpUrl(
       : null;
   } catch {
     return null;
+  }
+}
+
+function inferLabelFromUrl(rawUrl: string): string {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
+    if (host.includes("github.com")) return "GitHub";
+    if (host === "x.com" || host.includes("twitter.com")) return "X";
+    if (host.includes("youtube.com") || host === "youtu.be") return "YouTube";
+    if (host.includes("linkedin.com")) return "LinkedIn";
+    if (host.includes("discord.gg") || host.includes("discord.com")) return "Discord";
+    if (host.includes("instagram.com")) return "Instagram";
+    if (host.includes("npmjs.com")) return "npm";
+    const stem = host.split(".")[0];
+    return stem ? stem.charAt(0).toUpperCase() + stem.slice(1) : "Link";
+  } catch {
+    return "Link";
   }
 }
 
@@ -297,18 +323,30 @@ function parseSocials(
   if (Array.isArray(value)) {
     const out: ProjectSocialLink[] = [];
     value.forEach((entry) => {
+      if (typeof entry === "string") {
+        const url = asSafeHttpUrl(entry, apiOrigin);
+        if (url) {
+          out.push({ label: inferLabelFromUrl(url), url });
+        }
+        return;
+      }
       if (typeof entry !== "object" || entry === null) return;
       const obj = entry as Record<string, unknown>;
       const url =
         asSafeHttpUrl(obj.url, apiOrigin) ??
         asSafeHttpUrl(obj.href, apiOrigin) ??
-        asSafeHttpUrl(obj.link, apiOrigin);
+        asSafeHttpUrl(obj.link, apiOrigin) ??
+        asSafeHttpUrl(obj.value, apiOrigin);
       if (!url) return;
       const label =
         asNonEmptyString(obj.label) ??
         asNonEmptyString(obj.platform) ??
         asNonEmptyString(obj.name) ??
-        "Link";
+        asNonEmptyString(obj.title) ??
+        asNonEmptyString(obj.network) ??
+        asNonEmptyString(obj.type) ??
+        asNonEmptyString(obj.site) ??
+        inferLabelFromUrl(url);
       out.push({ label, url });
     });
     return out;
@@ -329,6 +367,99 @@ function parseSocials(
     return out;
   }
   return [];
+}
+
+function extractNestedLinks(
+  value: unknown,
+  apiOrigin?: string | null,
+): {
+  github: string | null;
+  deployedLink: string | null;
+  socials: ProjectSocialLink[];
+} {
+  if (!value) {
+    return { github: null, deployedLink: null, socials: [] };
+  }
+
+  let github: string | null = null;
+  let deployedLink: string | null = null;
+  const socials: ProjectSocialLink[] = [];
+
+  if (Array.isArray(value)) {
+    for (const entry of parseSocials(value, apiOrigin)) {
+      if (!github && /^(?:github|repo|repository|source|git)$/i.test(entry.label)) {
+        github = entry.url;
+      } else if (
+        !deployedLink &&
+        /^(?:deployed|deployedlink|live|demo|website|site|homepage|app|visit)$/i.test(
+          entry.label,
+        )
+      ) {
+        deployedLink = entry.url;
+      } else {
+        socials.push(entry);
+      }
+    }
+    return { github, deployedLink, socials };
+  }
+
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    github =
+      asSafeHttpUrl(obj.github, apiOrigin) ??
+      asSafeHttpUrl(obj.githubUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.repo, apiOrigin) ??
+      asSafeHttpUrl(obj.repoUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.repository, apiOrigin) ??
+      asSafeHttpUrl(obj.repositoryUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.source, apiOrigin) ??
+      asSafeHttpUrl(obj.sourceUrl, apiOrigin);
+    deployedLink =
+      asSafeHttpUrl(obj.deployedLink, apiOrigin) ??
+      asSafeHttpUrl(obj.deployed, apiOrigin) ??
+      asSafeHttpUrl(obj.liveUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.live, apiOrigin) ??
+      asSafeHttpUrl(obj.demoUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.demo, apiOrigin) ??
+      asSafeHttpUrl(obj.website, apiOrigin) ??
+      asSafeHttpUrl(obj.homepageUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.homepage, apiOrigin) ??
+      asSafeHttpUrl(obj.url, apiOrigin);
+
+    const reservedKeys = new Set([
+      "github",
+      "githuburl",
+      "repo",
+      "repourl",
+      "repository",
+      "repositoryurl",
+      "source",
+      "sourceurl",
+      "deployedlink",
+      "deployed",
+      "liveurl",
+      "live",
+      "demourl",
+      "demo",
+      "homepageurl",
+      "homepage",
+      "website",
+      "url",
+    ]);
+
+    for (const [key, rawUrl] of Object.entries(obj)) {
+      if (reservedKeys.has(key.toLowerCase())) continue;
+      const url = asSafeHttpUrl(rawUrl, apiOrigin);
+      if (url) {
+        socials.push({
+          label: key.charAt(0).toUpperCase() + key.slice(1),
+          url,
+        });
+      }
+    }
+  }
+
+  return { github, deployedLink, socials };
 }
 
 function parseForkedFrom(
@@ -499,18 +630,65 @@ function parseSingleProject(
   const startDate = parseDateValue(item.startDate ?? item.startedAt);
   const endDate = parseDateValue(item.endDate ?? item.endedAt ?? item.completedAt);
 
+  const nestedLinks = extractNestedLinks(item.links ?? item.urls, apiOrigin);
+  const combinedSocials = [
+    ...parseSocials(item.socials, apiOrigin),
+    ...parseSocials(item.socialLinks, apiOrigin),
+    ...parseSocials(item.social, apiOrigin),
+    ...parseSocials(item.externalLinks, apiOrigin),
+    ...nestedLinks.socials,
+  ];
+  const socialGithub = combinedSocials.find((entry) =>
+    /^(?:github|repo|repository|source|git)$/i.test(entry.label),
+  )?.url;
+  const heuristicGithubKey = Object.keys(item).find((k) =>
+    /^(?:git(?:hub)?|repo(?:sitory)?|source(?:code)?|code)(?:url|link)?$/i.test(
+      k,
+    ),
+  );
+  const heuristicGithub = heuristicGithubKey
+    ? asSafeHttpUrl(item[heuristicGithubKey], apiOrigin)
+    : null;
+
   const deployedLink =
     asSafeHttpUrl(item.deployedLink, apiOrigin) ??
     asSafeHttpUrl(item.liveUrl, apiOrigin) ??
+    asSafeHttpUrl(item.live, apiOrigin) ??
     asSafeHttpUrl(item.demoUrl, apiOrigin) ??
+    asSafeHttpUrl(item.demo, apiOrigin) ??
     asSafeHttpUrl(item.url, apiOrigin) ??
-    asSafeHttpUrl(item.homepageUrl, apiOrigin);
+    asSafeHttpUrl(item.homepageUrl, apiOrigin) ??
+    asSafeHttpUrl(item.website, apiOrigin) ??
+    nestedLinks.deployedLink;
   const github =
     asSafeHttpUrl(item.github, apiOrigin) ??
-    asSafeHttpUrl(item.repoUrl, apiOrigin) ??
+    asSafeHttpUrl(item.gitHub, apiOrigin) ??
     asSafeHttpUrl(item.githubUrl, apiOrigin) ??
+    asSafeHttpUrl(item.gitHubUrl, apiOrigin) ??
+    asSafeHttpUrl(item.githubLink, apiOrigin) ??
+    asSafeHttpUrl(item.repoUrl, apiOrigin) ??
+    asSafeHttpUrl(item.repoLink, apiOrigin) ??
+    asSafeHttpUrl(item.repositoryUrl, apiOrigin) ??
+    asSafeHttpUrl(item.repository, apiOrigin) ??
+    asSafeHttpUrl(item.repo, apiOrigin) ??
     asSafeHttpUrl(item.sourceUrl, apiOrigin) ??
-    asSafeHttpUrl(item.repositoryUrl, apiOrigin);
+    asSafeHttpUrl(item.sourceCode, apiOrigin) ??
+    asSafeHttpUrl(item.source, apiOrigin) ??
+    asSafeHttpUrl(item.gitUrl, apiOrigin) ??
+    nestedLinks.github ??
+    socialGithub ??
+    heuristicGithub ??
+    null;
+
+  const seenSocialUrls = new Set<string>(
+    [deployedLink, github].filter((u): u is string => Boolean(u)),
+  );
+  const socials: ProjectSocialLink[] = [];
+  for (const entry of combinedSocials) {
+    if (seenSocialUrls.has(entry.url)) continue;
+    seenSocialUrls.add(entry.url);
+    socials.push(entry);
+  }
   const coverImage =
     asSafeHttpUrl(item.coverImage, apiOrigin) ??
     asSafeHttpUrl(item.cover, apiOrigin) ??
@@ -528,7 +706,6 @@ function parseSingleProject(
     apiOrigin,
   );
   const forkedFrom = parseForkedFrom(item.forkedFrom, apiOrigin);
-  const socials = parseSocials(item.socials, apiOrigin);
   const contributors = parseContributors(item.contributors, apiOrigin);
   const video = parseVideoAsset(item.video, coverImage, apiOrigin);
   const model3d = parse3DAsset(
@@ -669,6 +846,31 @@ function parseSkillEntries(value: unknown): PublicSkill[] {
   return parsed;
 }
 
+const SERVER_CACHE_TTL_MS = 60_000;
+const globalForCache = globalThis as typeof globalThis & {
+  __aboutCoreServerCache?: Map<string, { value: unknown; expiresAt: number }>;
+};
+const serverCache =
+  globalForCache.__aboutCoreServerCache ??
+  (globalForCache.__aboutCoreServerCache = new Map());
+
+function readServerCache<T>(key: string): T | null {
+  const entry = serverCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    serverCache.delete(key);
+    return null;
+  }
+  return entry.value as T;
+}
+
+function writeServerCache<T>(key: string, value: T): void {
+  serverCache.set(key, {
+    value,
+    expiresAt: Date.now() + SERVER_CACHE_TTL_MS,
+  });
+}
+
 /**
  * Reads global portfolio metadata from TRUTH_SOURCE (about-core GET /api/v1/config).
  * Fails closed without personal copy fallbacks if TRUTH_SOURCE is missing or unreachable.
@@ -686,6 +888,12 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
       ok: false,
       reason: resolved.reason ?? "missing_truth_source",
     };
+  }
+
+  const cacheKey = `config:${resolved.endpoint}`;
+  const cached = readServerCache<PublicSiteConfigResult>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   try {
@@ -724,7 +932,7 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
     const statusMessage = asNonEmptyString(data.statusMessage) ?? "";
     const bio = asNonEmptyString(data.bio) ?? statusMessage;
 
-    return {
+    const result: PublicSiteConfigResult = {
       ok: true,
       config: {
         name,
@@ -737,6 +945,8 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
         projects: parseProjectEntries(data.projects, resolved.origin),
       },
     };
+    writeServerCache(cacheKey, result);
+    return result;
   } catch {
     return { ok: false, reason: "unreachable" };
   }
@@ -755,6 +965,12 @@ async function fetchTruthResource<T>(
   const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, resource);
   if (!resolved.endpoint) {
     return [];
+  }
+
+  const cacheKey = `${resource}:${resolved.endpoint}`;
+  const cached = readServerCache<T[]>(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -788,7 +1004,9 @@ async function fetchTruthResource<T>(
         return [];
       }
 
-      return parser(payload.data, resolved.origin);
+      const parsed = parser(payload.data, resolved.origin);
+      writeServerCache(cacheKey, parsed);
+      return parsed;
     } catch {
       if (attempt === 1) return [];
     }
@@ -890,6 +1108,20 @@ export async function getPublicProjectBySlug(
   const ownerName = configResult.config.name;
 
   const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, "projects");
+  const detailCacheKey = `project:${resolved.endpoint ?? "none"}:${slug.toLowerCase()}`;
+  const cachedSingle = readServerCache<ProjectItem>(detailCacheKey);
+  if (cachedSingle) {
+    return {
+      ok: true,
+      project: resolveProjectMetadata(
+        cachedSingle,
+        skillNameById,
+        ownerName,
+      ),
+      config: configResult.config,
+    };
+  }
+
   if (resolved.endpoint) {
     try {
       const detailUrl = `${resolved.endpoint.replace(/\/+$/, "")}/${encodeURIComponent(slug)}`;
@@ -908,12 +1140,22 @@ export async function getPublicProjectBySlug(
           detailJson.success === true &&
           "data" in detailJson
         ) {
+          const rawDetail =
+            typeof detailJson.data === "object" &&
+            detailJson.data !== null &&
+            "project" in detailJson.data &&
+            typeof (detailJson.data as Record<string, unknown>).project ===
+              "object" &&
+            (detailJson.data as Record<string, unknown>).project !== null
+              ? (detailJson.data as Record<string, unknown>).project
+              : detailJson.data;
           const single = parseSingleProject(
-            detailJson.data,
+            rawDetail,
             0,
             resolved.origin,
           );
           if (single) {
+            writeServerCache(detailCacheKey, single);
             return {
               ok: true,
               project: resolveProjectMetadata(

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { ProjectDetailView } from "@/components/ProjectDetailView";
+import { RouteProgressLoader } from "@/components/ui/RouteProgressLoader";
 import { getPublicProjectBySlug } from "@/lib/about-core";
 
 async function ProjectDetailEntry({
@@ -23,14 +24,7 @@ async function ProjectDetailEntry({
 }
 
 function ProjectDetailFallback() {
-  return (
-    <main
-      aria-busy="true"
-      className="flex min-h-dvh w-full items-center justify-center bg-[var(--bg-canvas)] font-mono text-xs text-[var(--text-muted)]"
-    >
-      Loading project...
-    </main>
-  );
+  return <RouteProgressLoader label="Loading project" />;
 }
 
 export default function ProjectDetailPage({

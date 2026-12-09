@@ -1,12 +1,49 @@
 "use client";
 
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { ProjectItem } from "@/lib/about-core";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { useRouter } from "next/navigation";
+import type { ProjectItem, ProjectSocialLink } from "@/lib/about-core";
 import { AnimatedTooltip } from "@/components/ui/animated-tooltip";
 import { ArcGallery } from "@/components/ui/arc-gallery";
+import { AsciiDitherMedia } from "@/components/ui/background-ascii-dither";
 import { Pragen3DShowcase } from "@/components/ui/Pragen3DShowcase";
+import {
+  GithubIcon,
+  LinkedinBoxLineIcon,
+  ThreadsIcon,
+  TwitterIcon,
+} from "@/components/ui/ProjectIcons";
 import { SkillLabel } from "@/components/ui/SkillLabel";
 import { useSideShutter } from "@/components/ui/SideShutterTransition";
+import { cacheProjectDetail } from "@/lib/portfolio-cache";
+
+function renderSocialBrandIcon(social: ProjectSocialLink) {
+  const haystack = `${social.label} ${social.url}`.toLowerCase();
+  if (haystack.includes("linkedin") || haystack.includes("lnkd.in")) {
+    return <LinkedinBoxLineIcon size={16} aria-hidden="true" className="shrink-0" />;
+  }
+  if (haystack.includes("threads")) {
+    return <ThreadsIcon size={16} aria-hidden="true" className="shrink-0" />;
+  }
+  if (
+    haystack.includes("twitter") ||
+    haystack.includes("tweeter") ||
+    haystack.includes("x.com/")
+  ) {
+    return <TwitterIcon size={16} aria-hidden="true" className="shrink-0" />;
+  }
+  if (haystack.includes("github")) {
+    return <GithubIcon size={16} aria-hidden="true" className="shrink-0" />;
+  }
+  return null;
+}
 
 export interface ProjectDetailViewProps {
   project: ProjectItem;
@@ -47,9 +84,19 @@ function formatDateSpan(
  * tab switcher toggling cleanly between Cover, Video, 3D, and Gallery.
  */
 export function ProjectDetailView({ project }: ProjectDetailViewProps) {
+  const router = useRouter();
   const { navigateWithShutter } = useSideShutter();
   const [coverBroken, setCoverBroken] = useState(false);
   const tabListRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [project.slug]);
+
+  useEffect(() => {
+    cacheProjectDetail(project);
+    router.prefetch("/");
+  }, [project, router]);
 
   const availableTabs = useMemo<MediaTabOption[]>(() => {
     const tabs: MediaTabOption[] = [];
@@ -126,10 +173,21 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
   return (
     <main
       data-project-detail
-      className="min-h-dvh w-full bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
+      className="relative isolate min-h-dvh w-full bg-[var(--bg-canvas)] text-[var(--ink-primary)] lg:h-[100svh] lg:overflow-hidden"
     >
-      <div className="mx-auto w-full max-w-[var(--project-detail-max-w)] px-[var(--stage-inset)] py-[var(--frame-pad)]">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
+      <div
+        aria-hidden="true"
+        data-project-ascii-bg
+        className="pointer-events-none fixed inset-0 z-0 opacity-[var(--ascii-backdrop-opacity)]"
+      >
+        <AsciiDitherMedia mode="ascii" cellSize={16} cursorRadius={160} />
+      </div>
+
+      <div
+        data-project-detail-content
+        className="relative z-10 mx-auto flex w-full max-w-[var(--project-detail-max-w)] flex-col px-[var(--stage-inset)] py-[var(--frame-pad)] lg:h-full lg:min-h-0"
+      >
+        <div className="mb-6 flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
           <SkillLabel
             as="button"
             mirrored
@@ -159,11 +217,11 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-[var(--project-detail-gap)] lg:grid-cols-12 lg:items-start">
+        <div className="grid grid-cols-1 gap-[var(--project-detail-gap)] lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:items-stretch">
           {/* Left column: All metadata blocks & chips in SkillLabel */}
           <div
             data-project-detail-left
-            className="flex flex-col gap-6 lg:col-span-5 lg:sticky lg:top-[var(--stage-inset)]"
+            className="project-detail-pane flex flex-col gap-6 pb-8 lg:col-span-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-3"
           >
             {(project.status || project.featured || dateSpan) && (
               <div className="flex flex-wrap items-center gap-2.5">
@@ -266,7 +324,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
             {project.skills.length > 0 && (
               <div className="border-t border-[var(--border-subtle)] pt-4">
                 <h2 className="mb-3 font-mono text-xs text-[var(--text-muted)]">
-                  Skills
+                  Tech Stack
                 </h2>
                 <ul className="flex flex-wrap gap-4" data-project-skills-list>
                   {project.skills.map((skillName, idx) => (
@@ -312,9 +370,13 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
                     href={project.deployedLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-10 items-center border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-4 py-2 font-mono text-xs font-medium text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                    data-project-deploy-link
+                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-4 py-2 font-mono text-xs font-medium text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
-                    Open deployment
+                    <span>Open Deployment</span>
+                    <span aria-hidden="true" className="leading-none">
+                      ↗
+                    </span>
                   </a>
                 )}
 
@@ -323,9 +385,14 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
                     href={project.github}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-10 items-center border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                    data-project-github-link
+                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
-                    GitHub source
+                    <GithubIcon size={16} aria-hidden="true" className="shrink-0" />
+                    <span>Github</span>
+                    <span aria-hidden="true" className="leading-none">
+                      ↗
+                    </span>
                   </a>
                 )}
 
@@ -335,9 +402,14 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
                     href={social.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-10 items-center border border-[var(--border-subtle)] px-3 py-2 font-mono text-xs text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[var(--text-primary)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                    data-project-social-link
+                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[var(--text-primary)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
-                    {social.label}
+                    {renderSocialBrandIcon(social)}
+                    <span>{social.label}</span>
+                    <span aria-hidden="true" className="leading-none">
+                      ↗
+                    </span>
                   </a>
                 ))}
               </div>
@@ -347,7 +419,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
           {/* Right column: Single unified showcase powered by SkillLabel switcher */}
           <div
             data-project-detail-right
-            className="flex flex-col gap-5 lg:col-span-7"
+            className="project-detail-pane flex flex-col gap-5 pb-8 lg:col-span-7 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-2"
           >
             {availableTabs.length > 0 && activeTab ? (
               <>

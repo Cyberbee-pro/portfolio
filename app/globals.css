@@ -108,9 +108,8 @@
   --glyph-crest: var(--accent-pink);
   --glyph-cell: 15;
 
-  /* Scroll runway (Page 1 CRT entry -> Page 2 Skills -> Paginated Page 3 Projects) */
-  --projects-batch-count: 1;
-  --scroll-runway-height: calc(440dvh + ((var(--projects-batch-count) - 1) * 160dvh));
+  /* Scroll runway (Page 1 CRT entry -> Page 2 Skills -> Page 3 Projects) */
+  --scroll-runway-height: 440dvh;
 
   /* Bottom-to-top dual-layer page wipe & section shell tokens */
   --page-wipe-lead-delay-ms: 90ms;
@@ -217,15 +216,16 @@
   --project-enter-y: 22;
   --project-enter-ms: 340;
   --project-stagger-ms: 48;
-  --projects-batch-exit-ms: 170;
-  --projects-batch-enter-ms: 260;
-  --projects-batch-stagger-ms: 36;
 
   /* Side-shutter navigation transition, Detail Page, ArcGallery & AnimatedTooltip tokens */
   --shutter-wipe-ms: 320ms;
   --shutter-reveal-ms: 340ms;
+  --shutter-loader-hold-ms: 160ms;
   --shutter-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --shutter-z: 75;
+  --ascii-backdrop-color: var(--ink-secondary);
+  --ascii-backdrop-accent: var(--accent-pink);
+  --ascii-backdrop-opacity: 0.78;
   --project-detail-max-w: 80rem;
   --project-detail-gap: 2.5rem;
   --project-detail-title-size: clamp(2rem, 3.6vw, 3.25rem);
@@ -696,10 +696,17 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 .projects-stage {
   position: relative;
-  height: 100svh;
+  height: 100%;
   width: 100%;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: auto;
   background-color: transparent;
+}
+
+.project-detail-pane {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-subtle) var(--bg-canvas);
 }
 
 .projects-header-stack {
@@ -794,7 +801,9 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 }
 
 [data-projects-header][data-revealed="true"],
-[data-project-card][data-revealed="true"] {
+[data-project-card][data-revealed="true"],
+[data-projects-page-shell][data-instant-reveal="true"] [data-projects-header],
+[data-projects-page-shell][data-instant-reveal="true"] [data-project-card] {
   opacity: 1;
   transform: none;
   pointer-events: auto;
@@ -923,14 +932,32 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   transform: translate3d(101%, 0, 0);
 }
 
-.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-pink {
+.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-pink,
+.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-pink {
   transform: translate3d(0, 0, 0);
   transition: transform var(--shutter-wipe-ms) var(--shutter-ease) 0ms;
 }
 
-.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-black {
+.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-black,
+.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-black {
   transform: translate3d(0, 0, 0);
   transition: transform var(--shutter-wipe-ms) var(--shutter-ease) 55ms;
+}
+
+.shutter-loader-stage {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--loader-gap);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.shutter-loader-stage[data-visible="true"] {
+  opacity: 1;
 }
 
 .side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="forward"] .side-shutter-pink {
@@ -1154,5 +1181,9 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   .side-shutter-layer {
     transition-duration: 0s !important;
     will-change: auto;
+  }
+
+  .shutter-loader-stage {
+    transition: none !important;
   }
 }

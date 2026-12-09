@@ -21,7 +21,12 @@ import { ProjectsSection } from "@/components/ProjectsSection";
 import { SkillsSection } from "@/components/SkillsSection";
 import { VisitorReconModal } from "@/components/ui/VisitorReconModal";
 import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
-import { acquireScrollLock } from "@/lib/scroll-lock";
+import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
+import { persistPortfolioCache } from "@/lib/portfolio-cache";
+import {
+  acquireScrollLock,
+  releaseAllScrollLocks,
+} from "@/lib/scroll-lock";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -41,6 +46,10 @@ export function HeroRevealStage({
   projects,
   children,
 }: HeroRevealStageProps) {
+  useEffect(() => {
+    persistPortfolioCache(siteConfig, skills, projects);
+  }, [siteConfig, skills, projects]);
+
   const runnerRef = useRef<HTMLDivElement | null>(null);
   const runnerTextRef = useRef<HTMLSpanElement | null>(null);
   const runnerFillRef = useRef<HTMLDivElement | null>(null);
@@ -227,6 +236,11 @@ export function HeroRevealStage({
       if (runnerRef.current) {
         runnerRef.current.dataset.done = "true";
       }
+      if (projectsPageShellRef.current) {
+        projectsPageShellRef.current.dataset.instantReveal = "true";
+        projectsPageShellRef.current.dataset.active = "true";
+        projectsPageShellRef.current.style.pointerEvents = "auto";
+      }
       const revealEls = [
         frameRef.current,
         pinkLayerRef.current,
@@ -238,11 +252,7 @@ export function HeroRevealStage({
         if (el) el.dataset.revealed = "true";
       }
 
-      document.documentElement.style.overflow = "";
-      document.documentElement.style.overscrollBehavior = "";
-      document.body.style.overflow = "";
-      document.body.style.overscrollBehavior = "";
-      document.body.style.paddingRight = "";
+      releaseAllScrollLocks();
 
       queueMicrotask(() => {
         setHeroRevealed(true);
@@ -537,6 +547,9 @@ export function HeroRevealStage({
       const setProjectsPageState = (next: boolean) => {
         projectsPageShellEl.dataset.active = next ? "true" : "false";
         projectsPageShellEl.style.pointerEvents = next ? "auto" : "none";
+        if (!next) {
+          delete projectsPageShellEl.dataset.instantReveal;
+        }
         if (next !== isProjectsActiveRef.current) {
           isProjectsActiveRef.current = next;
           setIsProjectsActive(next);
@@ -632,8 +645,9 @@ export function HeroRevealStage({
     let returnAlignRaf = 0;
     if (returningToProjectsRef.current) {
       const snapToProjects = () => {
+        releaseAllScrollLocks();
         const maxScroll = Math.max(1, runwayEl.offsetHeight - window.innerHeight);
-        const projectsEntryP = 0.895;
+        const projectsEntryP = 0.96;
         window.scrollTo({
           top: Math.round(maxScroll * projectsEntryP),
           left: 0,
@@ -644,7 +658,7 @@ export function HeroRevealStage({
         applyScrollProgress(projectsEntryP, true);
       };
       snapToProjects();
-      // Re-align after child ResizeObserver / --projects-batch-count updates runway height
+      // Re-align once next frame settles so browser scroll restoration cannot pull back up
       returnAlignRaf = window.requestAnimationFrame(() => {
         snapToProjects();
         returningToProjectsRef.current = false;
@@ -747,15 +761,11 @@ export function HeroRevealStage({
         aria-label="Loading 3D stage"
         className="loader-runner"
       >
-        <span
-          ref={runnerTextRef}
-          className="font-pixel text-[length:var(--loader-size)] leading-none tracking-[-0.02em] text-[var(--ink-primary)] [font-variant-numeric:tabular-nums]"
-        >
-          0%
-        </span>
-        <div className="loader-track" aria-hidden="true">
-          <div ref={runnerFillRef} className="loader-fill" />
-        </div>
+        <ProgressLoaderReadout
+          initialPercent={0}
+          textRef={runnerTextRef}
+          fillRef={runnerFillRef}
+        />
       </div>
 
       <div ref={runwayRef} className="hero-scroll-runway">
