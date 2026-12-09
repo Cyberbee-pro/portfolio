@@ -15,7 +15,7 @@ import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
 import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
 
 export type ShutterDirection = "forward" | "reverse";
-type ShutterPhase = "idle" | "closing" | "loading" | "opening";
+type ShutterPhase = "idle" | "priming" | "closing" | "loading" | "opening";
 
 interface SideShutterContextValue {
   navigateWithShutter: (href: string, direction?: ShutterDirection) => void;
@@ -23,6 +23,15 @@ interface SideShutterContextValue {
 }
 
 const SideShutterContext = createContext<SideShutterContextValue | null>(null);
+
+function normalizePathname(raw: string): string {
+  const clean = raw.split(/[?#]/)[0] || "/";
+  try {
+    return decodeURIComponent(clean);
+  } catch {
+    return clean;
+  }
+}
 
 function ShutterPathWatcher({
   onPathChange,
@@ -40,30 +49,53 @@ function ShutterPathWatcher({
 
 /**
  * Reusable 2-shutter horizontal wipe transition + route progress readout:
- * 1) Shutter 1 closes (`phase="closing"`),
- * 2) Pauses briefly on the covered screen showing the exact `x%` + pink progress bar
- *    loader (`phase="loading"`) while the target route/data resolves,
- * 3) Shutter 2 sweeps open (`phase="opening"`) to reveal the settled destination page.
+ * 1) Arms offscreen start position (`phase="priming"`) for at least one painted rAF frame,
+ * 2) Shutter 1 closes (`phase="closing"`),
+ * 3) Pauses on the covered screen showing the exact `x%` + pink progress bar
+ *    loader (`phase="loading"`) while `router.push` & `usePathname()` settle,
+ * 4) Shutter 2 sweeps open (`phase="opening"`) to reveal the settled destination page,
+ *    then hides (`visibility: hidden`) in `phase="idle"`.
  */
 export function SideShutterProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
 
   const [phase, setPhase] = useState<ShutterPhase>("idle");
   const [direction, setDirection] = useState<ShutterDirection>("forward");
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const phaseRef = useRef<ShutterPhase>("idle");
   const pendingPathRef = useRef<string | null>(null);
   const currentPathRef = useRef<string>("/");
   const isRouteReadyRef = useRef(false);
   const minHoldDoneRef = useRef(false);
   const isOpeningScheduledRef = useRef(false);
+  const reducedModeRef = useRef(false);
   const timersRef = useRef<number[]>([]);
+  const rafsRef = useRef<number[]>([]);
   const textRef = useRef<HTMLSpanElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
+
+  const setPhaseTracked = useCallback((next: ShutterPhase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
 
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) {
       window.clearTimeout(id);
     }
     timersRef.current = [];
+    for (const id of rafsRef.current) {
+      window.cancelAnimationFrame(id);
+    }
+    rafsRef.current = [];
+  }, []);
+
+  const setReadout = useCallback((value: number) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(value)));
+    if (textRef.current) textRef.current.textContent = `${clamped}%`;
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleX(${clamped / 100})`;
+    }
   }, []);
 
   const scheduleOpen = useCallback(() => {
@@ -72,47 +104,58 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
     clearTimers();
 
     const styles = getComputedStyle(document.documentElement);
-    const revealMs = readCssDurationMs(styles, "--shutter-reveal-ms", 340) + 60;
-    setPhase("opening");
+    const totalRevealMs = reducedModeRef.current
+      ? readCssDurationMs(styles, "--shutter-reduced-fade-ms", 120) + 20
+      : readCssDurationMs(styles, "--shutter-reveal-ms", 340) +
+        readCssDurationMs(styles, "--shutter-reveal-delay-ms", 45) +
+        50;
+
+    setPhaseTracked("opening");
 
     const doneId = window.setTimeout(() => {
       pendingPathRef.current = null;
       isRouteReadyRef.current = false;
       minHoldDoneRef.current = false;
       isOpeningScheduledRef.current = false;
-      setPhase("idle");
-    }, revealMs);
+      reducedModeRef.current = false;
+      setPhaseTracked("idle");
+    }, totalRevealMs);
     timersRef.current.push(doneId);
-  }, [clearTimers]);
+  }, [clearTimers, setPhaseTracked]);
 
-  const handlePathChange = useCallback(
-    (pathname: string) => {
-      currentPathRef.current = pathname;
-      if (!pendingPathRef.current) return;
-      const cleanTarget = pendingPathRef.current.split(/[?#]/)[0] || "/";
-      if (pathname === cleanTarget) {
-        isRouteReadyRef.current = true;
-      }
-    },
-    [],
-  );
+  const handlePathChange = useCallback((pathname: string) => {
+    const normalizedCurrent = normalizePathname(pathname);
+    currentPathRef.current = normalizedCurrent;
+    if (!pendingPathRef.current) return;
+    if (normalizedCurrent === normalizePathname(pendingPathRef.current)) {
+      isRouteReadyRef.current = true;
+    }
+  }, []);
 
   // Smooth x% -> 100% progress bar animation while covered in phase === "loading"
   useEffect(() => {
     if (phase !== "loading") return;
 
+    if (reducedModeRef.current) {
+      setReadout(100);
+      let rafId = 0;
+      const pollReady = () => {
+        if (isRouteReadyRef.current && minHoldDoneRef.current) {
+          scheduleOpen();
+          return;
+        }
+        rafId = window.requestAnimationFrame(pollReady);
+      };
+      rafId = window.requestAnimationFrame(pollReady);
+      return () => {
+        if (rafId) window.cancelAnimationFrame(rafId);
+      };
+    }
+
     let rafId = 0;
     let settleBeatId: number | null = null;
     let display = 8;
     let lastMs = performance.now();
-
-    const setReadout = (value: number) => {
-      const clamped = Math.min(100, Math.max(0, Math.round(value)));
-      if (textRef.current) textRef.current.textContent = `${clamped}%`;
-      if (fillRef.current) {
-        fillRef.current.style.transform = `scaleX(${clamped / 100})`;
-      }
-    };
 
     setReadout(display);
 
@@ -120,13 +163,10 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
       const dtRatio = Math.min(3, Math.max(0.5, (nowMs - lastMs) / 16.67));
       lastMs = nowMs;
 
-      const target =
-        isRouteReadyRef.current && minHoldDoneRef.current ? 100 : 92;
-      const stepFactor =
-        isRouteReadyRef.current && minHoldDoneRef.current ? 0.34 : 0.14;
-      const minStep =
-        (isRouteReadyRef.current && minHoldDoneRef.current ? 4.2 : 1.1) *
-        dtRatio;
+      const ready = isRouteReadyRef.current && minHoldDoneRef.current;
+      const target = ready ? 100 : 92;
+      const stepFactor = ready ? 0.32 : 0.14;
+      const minStep = (ready ? 4.0 : 1.1) * dtRatio;
 
       if (display < target) {
         display = Math.min(
@@ -137,11 +177,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
 
       setReadout(display);
 
-      if (
-        isRouteReadyRef.current &&
-        minHoldDoneRef.current &&
-        Math.round(display) >= 100
-      ) {
+      if (ready && Math.round(display) >= 100) {
         rafId = 0;
         settleBeatId = window.setTimeout(() => {
           settleBeatId = null;
@@ -159,7 +195,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
       if (rafId) window.cancelAnimationFrame(rafId);
       if (settleBeatId !== null) window.clearTimeout(settleBeatId);
     };
-  }, [phase, scheduleOpen]);
+  }, [phase, scheduleOpen, setReadout]);
 
   useEffect(() => {
     return () => clearTimers();
@@ -167,49 +203,87 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
 
   const navigateWithShutter = useCallback(
     (href: string, dir: ShutterDirection = "forward") => {
+      if (phaseRef.current !== "idle") return;
+
       const reduced = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
 
-      if (reduced) {
-        router.push(href, { scroll: false });
-        return;
-      }
-
       clearTimers();
       router.prefetch(href);
 
-      const cleanTarget = href.split(/[?#]/)[0] || "/";
+      const cleanTarget = normalizePathname(href);
       pendingPathRef.current = href;
       isRouteReadyRef.current = currentPathRef.current === cleanTarget;
       minHoldDoneRef.current = false;
       isOpeningScheduledRef.current = false;
-      setDirection(dir);
-      setPhase("closing");
+      reducedModeRef.current = reduced;
 
       const styles = getComputedStyle(document.documentElement);
+
+      if (reduced) {
+        const fadeMs = readCssDurationMs(styles, "--shutter-reduced-fade-ms", 120);
+        setReadout(100);
+        setDirection(dir);
+        setPhaseTracked("closing");
+
+        const enterLoadingId = window.setTimeout(() => {
+          setPhaseTracked("loading");
+          router.push(href, { scroll: false });
+
+          const minHoldId = window.setTimeout(() => {
+            minHoldDoneRef.current = true;
+          }, 40);
+
+          const safetyId = window.setTimeout(() => {
+            isRouteReadyRef.current = true;
+            minHoldDoneRef.current = true;
+          }, 900);
+
+          timersRef.current.push(minHoldId, safetyId);
+        }, fadeMs);
+
+        timersRef.current.push(enterLoadingId);
+        return;
+      }
+
       const closeMs = readCssDurationMs(styles, "--shutter-wipe-ms", 320);
-      const holdMs = readCssDurationMs(styles, "--shutter-loader-hold-ms", 160);
+      const wipeDelayMs = readCssDurationMs(styles, "--shutter-wipe-delay-ms", 55);
+      const holdMs = readCssDurationMs(styles, "--shutter-loader-hold-ms", 220);
 
-      const enterLoadingId = window.setTimeout(() => {
-        setPhase("loading");
-        router.push(href, { scroll: false });
+      setReadout(0);
+      setDirection(dir);
+      setPhaseTracked("priming");
 
-        const minHoldId = window.setTimeout(() => {
-          minHoldDoneRef.current = true;
-        }, holdMs);
+      // Wait at least one painted frame at the offscreen start position before wiping
+      const raf1 = window.requestAnimationFrame(() => {
+        overlayRef.current?.getBoundingClientRect();
+        const raf2 = window.requestAnimationFrame(() => {
+          setPhaseTracked("closing");
 
-        const safetyId = window.setTimeout(() => {
-          isRouteReadyRef.current = true;
-          minHoldDoneRef.current = true;
-        }, 1100);
+          const enterLoadingId = window.setTimeout(() => {
+            setPhaseTracked("loading");
+            router.push(href, { scroll: false });
 
-        timersRef.current.push(minHoldId, safetyId);
-      }, closeMs);
+            const minHoldId = window.setTimeout(() => {
+              minHoldDoneRef.current = true;
+            }, holdMs);
 
-      timersRef.current.push(enterLoadingId);
+            const safetyId = window.setTimeout(() => {
+              isRouteReadyRef.current = true;
+              minHoldDoneRef.current = true;
+            }, 1300);
+
+            timersRef.current.push(minHoldId, safetyId);
+          }, closeMs + wipeDelayMs);
+
+          timersRef.current.push(enterLoadingId);
+        });
+        rafsRef.current.push(raf2);
+      });
+      rafsRef.current.push(raf1);
     },
-    [clearTimers, router],
+    [clearTimers, router, setPhaseTracked, setReadout],
   );
 
   return (
@@ -226,12 +300,11 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
       {children}
 
       <div
+        ref={overlayRef}
         data-side-shutter
         data-shutter-phase={phase}
         data-shutter-dir={direction}
-        data-shutter-active={
-          phase === "closing" || phase === "loading" ? "true" : "false"
-        }
+        data-shutter-active={phase !== "idle" ? "true" : "false"}
         aria-hidden={phase !== "loading"}
         className="side-shutter-overlay"
       >

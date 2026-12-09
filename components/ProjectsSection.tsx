@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { ProjectItem } from "@/lib/about-core";
 import { AsciiAquarium } from "@/components/ui/ascii-aquarium";
@@ -18,13 +19,16 @@ export interface ProjectsSectionProps {
 
 /**
  * Post-Skills Page 3 Projects showcase rendered inside `[data-projects-page-shell]`.
- * Displays all API projects in a normal responsive grid over `<AsciiAquarium />`.
+ * Displays curated featured projects in a responsive grid over `<AsciiAquarium />`,
+ * with an interactive vertical text-roll header linking to `/projects`.
  */
 export function ProjectsSection({
   projects,
   isActive,
   className,
 }: ProjectsSectionProps) {
+  const router = useRouter();
+  const pathname = usePathname();
   const stageRef = useRef<HTMLDivElement>(null);
   const revealTlRef = useRef<Timeline | null>(null);
   const exitTlRef = useRef<Timeline | null>(null);
@@ -33,11 +37,20 @@ export function ProjectsSection({
   const isExitingRef = useRef(false);
   const { navigateWithShutter, isTransitioning } = useSideShutter();
 
-  const handleSelectProject = useCallback(
-    (project: ProjectItem) => {
+  const displayedProjects = useMemo(() => {
+    const featuredOnly = projects.filter((project) => project.featured);
+    return featuredOnly.length > 0 ? featuredOnly : projects;
+  }, [projects]);
+
+  useEffect(() => {
+    if (isActive) {
+      router.prefetch("/projects");
+    }
+  }, [isActive, router]);
+
+  const runExitAndNavigate = useCallback(
+    (href: string) => {
       if (isExitingRef.current || isTransitioning) return;
-      cacheProjectDetail(project);
-      const href = `/projects/${encodeURIComponent(project.slug)}`;
       const reduced = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
@@ -56,6 +69,12 @@ export function ProjectsSection({
           "[data-project-card], [data-projects-header]",
         ),
       ];
+      if (targets.length === 0) {
+        isExitingRef.current = false;
+        navigateWithShutter(href, "forward");
+        return;
+      }
+
       const styles = getComputedStyle(document.documentElement);
       const ease = cubicBezier(
         readCssFloat(styles, "--ease-mechanical-p1", 0.23),
@@ -68,6 +87,7 @@ export function ProjectsSection({
       const exitTl = createTimeline({
         defaults: { ease },
         onComplete: () => {
+          isExitingRef.current = false;
           navigateWithShutter(href, "forward");
         },
       });
@@ -89,6 +109,24 @@ export function ProjectsSection({
     },
     [isTransitioning, navigateWithShutter],
   );
+
+  const handleSelectProject = useCallback(
+    (project: ProjectItem) => {
+      cacheProjectDetail(project);
+      try {
+        window.sessionStorage.setItem("portfolio:project-origin", "home");
+        window.dispatchEvent(new Event("portfolio:origin-change"));
+      } catch {
+        // Proceed cleanly even when storage is restricted
+      }
+      runExitAndNavigate(`/projects/${encodeURIComponent(project.slug)}`);
+    },
+    [runExitAndNavigate],
+  );
+
+  const handleOpenAllProjects = useCallback(() => {
+    runExitAndNavigate("/projects");
+  }, [runExitAndNavigate]);
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -188,6 +226,7 @@ export function ProjectsSection({
     revealTlRef.current = tl;
 
     return () => {
+      isExitingRef.current = false;
       if (!hasCompletedRevealRef.current) {
         hasEnteredRef.current = false;
       }
@@ -196,12 +235,12 @@ export function ProjectsSection({
       exitTlRef.current?.cancel();
       exitTlRef.current = null;
     };
-  }, [isActive, projects]);
+  }, [isActive, displayedProjects, pathname]);
 
   const gridColumnsClass =
-    projects.length <= 1
+    displayedProjects.length <= 1
       ? "grid-cols-1 max-w-md md:max-w-lg"
-      : projects.length === 2
+      : displayedProjects.length === 2
         ? "grid-cols-1 md:grid-cols-2 max-w-5xl"
         : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3";
 
@@ -221,25 +260,43 @@ export function ProjectsSection({
       >
         <div className="relative z-10 mx-auto flex min-h-full w-full max-w-[var(--projects-section-max-w)] flex-col justify-center gap-[var(--projects-grid-gap)] px-[var(--stage-inset)] py-8">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <header
+            <button
+              type="button"
               data-projects-header="true"
               data-grid-avoid
-              className="projects-header-stack inline-flex w-fit"
+              aria-label="All Projects"
+              onClick={handleOpenAllProjects}
+              className="projects-header-stack projects-header-trigger group inline-flex w-fit cursor-pointer text-left"
             >
               <div aria-hidden="true" className="projects-header-pink" />
               <div className="projects-header-fg">
                 <span
                   aria-hidden="true"
-                  className="inline-block size-2.5 bg-[var(--accent-pink)]"
+                  className="inline-block size-2.5 shrink-0 bg-[var(--accent-pink)]"
                 />
-                <h2 className="font-pixel text-[length:var(--projects-heading-size)] font-medium leading-[1.08] tracking-[-0.025em] text-[var(--text-primary)]">
-                  Projects
-                </h2>
+                <span className="projects-header-roll font-pixel text-[length:var(--projects-heading-size)] font-medium leading-[1.08] tracking-[-0.025em]">
+                  <span data-roll-primary className="text-[var(--text-primary)]">
+                    Projects
+                  </span>
+                  <span
+                    data-roll-secondary
+                    aria-hidden="true"
+                    className="text-[var(--accent-pink)]"
+                  >
+                    All Projects
+                  </span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="font-mono text-xs text-[var(--accent-pink)]"
+                >
+                  →
+                </span>
               </div>
-            </header>
+            </button>
           </div>
 
-          {projects.length === 0 ? (
+          {displayedProjects.length === 0 ? (
             <div
               data-project-card="true"
               data-grid-avoid
@@ -260,7 +317,7 @@ export function ProjectsSection({
                 gridColumnsClass,
               )}
             >
-              {projects.map((project, idx) => (
+              {displayedProjects.map((project, idx) => (
                 <li key={project.id} className="flex">
                   <ProjectCard
                     project={project}

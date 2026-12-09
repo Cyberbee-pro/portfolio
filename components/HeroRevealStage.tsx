@@ -87,7 +87,7 @@ export function HeroRevealStage({
   const [prevCanTriggerRecon, setPrevCanTriggerRecon] = useState(false);
   const bioHostRef = useRef<HTMLDivElement | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
-  const returningToProjectsRef = useRef(false);
+  const returningToStartRef = useRef(false);
 
   const canTriggerRecon = isScreenActive && !isNextPageActive;
   if (canTriggerRecon !== prevCanTriggerRecon) {
@@ -212,34 +212,33 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    let isReturningToProjects = false;
+    let isReturningToStart = false;
     try {
-      if (window.sessionStorage.getItem("portfolio:return-target") === "projects") {
+      const returnTarget = window.sessionStorage.getItem(
+        "portfolio:return-target"
+      );
+      if (returnTarget === "hero" || returnTarget === "projects") {
         window.sessionStorage.removeItem("portfolio:return-target");
-        isReturningToProjects = true;
+        isReturningToStart = true;
       }
     } catch {
-      isReturningToProjects = false;
+      isReturningToStart = false;
     }
 
-    returningToProjectsRef.current = isReturningToProjects;
+    returningToStartRef.current = isReturningToStart;
 
     if ("scrollRestoration" in window.history) {
       window.history.scrollRestoration = "manual";
     }
 
-    if (isReturningToProjects) {
+    if (isReturningToStart) {
       hasExpandedRef.current = true;
       isCompiledRef.current = true;
       targetProgressRef.current = 100;
+      scrollProgressRef.current = 0;
 
       if (runnerRef.current) {
         runnerRef.current.dataset.done = "true";
-      }
-      if (projectsPageShellRef.current) {
-        projectsPageShellRef.current.dataset.instantReveal = "true";
-        projectsPageShellRef.current.dataset.active = "true";
-        projectsPageShellRef.current.style.pointerEvents = "auto";
       }
       const revealEls = [
         frameRef.current,
@@ -253,6 +252,7 @@ export function HeroRevealStage({
       }
 
       releaseAllScrollLocks();
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 
       queueMicrotask(() => {
         setHeroRevealed(true);
@@ -304,7 +304,7 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    if (!isLoaderBlocking || returningToProjectsRef.current) return;
+    if (!isLoaderBlocking || returningToStartRef.current) return;
     return acquireScrollLock({ pinToTop: true });
   }, [isLoaderBlocking]);
 
@@ -643,25 +643,24 @@ export function HeroRevealStage({
     resizeObserver.observe(runwayEl);
 
     let returnAlignRaf = 0;
-    if (returningToProjectsRef.current) {
-      const snapToProjects = () => {
+    if (returningToStartRef.current) {
+      const snapToStart = () => {
         releaseAllScrollLocks();
-        const maxScroll = Math.max(1, runwayEl.offsetHeight - window.innerHeight);
-        const projectsEntryP = 0.96;
+        scrollProgressRef.current = 0;
         window.scrollTo({
-          top: Math.round(maxScroll * projectsEntryP),
+          top: 0,
           left: 0,
           behavior: "instant",
         });
-        targetScroll = projectsEntryP;
-        smoothedScroll = projectsEntryP;
-        applyScrollProgress(projectsEntryP, true);
+        targetScroll = 0;
+        smoothedScroll = 0;
+        applyScrollProgress(0, true);
       };
-      snapToProjects();
-      // Re-align once next frame settles so browser scroll restoration cannot pull back up
+      snapToStart();
+      // Re-align once next frame settles so browser scroll restoration cannot pull away from top
       returnAlignRaf = window.requestAnimationFrame(() => {
-        snapToProjects();
-        returningToProjectsRef.current = false;
+        snapToStart();
+        returningToStartRef.current = false;
       });
     } else {
       targetScroll = computeScrollProgress();
@@ -752,7 +751,7 @@ export function HeroRevealStage({
   }, [canTriggerRecon]);
 
   return (
-    <main className="relative w-full bg-[var(--bg-canvas)]">
+    <div className="relative w-full bg-[var(--bg-canvas)]">
       <div
         ref={runnerRef}
         data-loader-runner
@@ -936,6 +935,6 @@ export function HeroRevealStage({
       </div>
 
       <VisitorReconModal open={isReconOpen} onClose={handleCloseRecon} />
-    </main>
+    </div>
   );
 }

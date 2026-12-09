@@ -73,6 +73,17 @@ export interface ProjectItem {
   contributors: ProjectContributor[];
 }
 
+export interface CertificateItem {
+  id: string;
+  title: string;
+  description: string;
+  credentialUri: string | null;
+  organization: string;
+  weight: number;
+  createdAt: string | null;
+  image: string | null;
+}
+
 export interface PublicSiteConfig {
   name: string;
   jobTitles: string[];
@@ -82,6 +93,7 @@ export interface PublicSiteConfig {
   pfpUrl: string | null;
   resumeUrl: string | null;
   projects?: ProjectItem[];
+  certificates?: CertificateItem[];
 }
 
 export type ConfigFailureReason =
@@ -104,7 +116,7 @@ export type PublicProjectBySlugResult =
  */
 function resolveApiEndpoint(
   rawTruthSource: string | undefined,
-  resource: "config" | "skills" | "projects",
+  resource: "config" | "skills" | "projects" | "certificates",
 ): {
   endpoint: string | null;
   origin: string | null;
@@ -126,10 +138,11 @@ function resolveApiEndpoint(
     if (
       cleanPath.endsWith("/api/v1/config") ||
       cleanPath.endsWith("/api/v1/skills") ||
-      cleanPath.endsWith("/api/v1/projects")
+      cleanPath.endsWith("/api/v1/projects") ||
+      cleanPath.endsWith("/api/v1/certificates")
     ) {
       parsed.pathname = cleanPath.replace(
-        /\/(config|skills|projects)$/,
+        /\/(config|skills|projects|certificates)$/,
         `/${resource}`,
       );
     } else if (cleanPath.endsWith("/api/v1")) {
@@ -937,6 +950,106 @@ function parseSkillEntries(value: unknown): PublicSkill[] {
   return parsed;
 }
 
+function parseSingleCertificate(
+  entry: unknown,
+  index: number,
+  apiOrigin?: string | null,
+): CertificateItem | null {
+  if (typeof entry !== "object" || entry === null) {
+    return null;
+  }
+
+  const item = entry as Record<string, unknown>;
+  const title = asNonEmptyString(item.title) ?? asNonEmptyString(item.name);
+  if (!title) {
+    return null;
+  }
+
+  const id =
+    asNonEmptyString(item._id) ??
+    asNonEmptyString(item.id) ??
+    `${slugifyText(title) || "certificate"}-${index}`;
+
+  const description =
+    asNonEmptyString(item.description) ??
+    asNonEmptyString(item.summary) ??
+    asNonEmptyString(item.detail) ??
+    "";
+
+  const credentialUri =
+    asSafeHttpUrl(item.credentialUri, apiOrigin) ??
+    asSafeHttpUrl(item.credentialUrl, apiOrigin) ??
+    asSafeHttpUrl(item.verifyUrl, apiOrigin) ??
+    asSafeHttpUrl(item.verificationUrl, apiOrigin) ??
+    asSafeHttpUrl(item.link, apiOrigin) ??
+    asSafeHttpUrl(item.url, apiOrigin);
+
+  const organization =
+    asNonEmptyString(item.organization) ??
+    asNonEmptyString(item.issuer) ??
+    asNonEmptyString(item.org) ??
+    asNonEmptyString(item.provider) ??
+    "";
+
+  const weight =
+    typeof item.weight === "number" && Number.isFinite(item.weight)
+      ? item.weight
+      : typeof item.order === "number" && Number.isFinite(item.order)
+        ? item.order
+        : 0;
+
+  const createdAt = parseDateValue(
+    item.createdAt ?? item.issuedAt ?? item.date ?? item.completedAt,
+  );
+
+  const image =
+    asSafeHttpUrl(item.image, apiOrigin) ??
+    asSafeHttpUrl(item.mediaUrl, apiOrigin) ??
+    asSafeHttpUrl(item.imageUrl, apiOrigin) ??
+    asSafeHttpUrl(item.certUrl, apiOrigin) ??
+    asSafeHttpUrl(item.fileUrl, apiOrigin) ??
+    asSafeHttpUrl(item.media, apiOrigin);
+
+  return {
+    id,
+    title,
+    description,
+    credentialUri,
+    organization,
+    weight,
+    createdAt,
+    image,
+  };
+}
+
+function parseCertificateEntries(
+  value: unknown,
+  apiOrigin?: string | null,
+): CertificateItem[] {
+  const list = Array.isArray(value)
+    ? value
+    : typeof value === "object" && value !== null
+      ? ((value as Record<string, unknown>).certificates ??
+        (value as Record<string, unknown>).items)
+      : null;
+  if (!Array.isArray(list)) {
+    return [];
+  }
+
+  const parsed: CertificateItem[] = [];
+  list.forEach((entry, index) => {
+    const cert = parseSingleCertificate(entry, index, apiOrigin);
+    if (cert) parsed.push(cert);
+  });
+
+  parsed.sort((a, b) => {
+    if (a.weight !== b.weight) return b.weight - a.weight;
+    return a.title.localeCompare(b.title);
+  });
+
+  return parsed;
+}
+
 const SERVER_CACHE_TTL_MS = 60_000;
 const globalForCache = globalThis as typeof globalThis & {
   __aboutCoreServerCache?: Map<string, { value: unknown; expiresAt: number }>;
@@ -1034,6 +1147,7 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
         pfpUrl: asSafeHttpUrl(data.pfpUrl, resolved.origin),
         resumeUrl: asSafeHttpUrl(data.resumeUrl, resolved.origin),
         projects: parseProjectEntries(data.projects, resolved.origin),
+        certificates: parseCertificateEntries(data.certificates, resolved.origin),
       },
     };
     writeServerCache(cacheKey, result);
@@ -1044,7 +1158,7 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
 }
 
 async function fetchTruthResource<T>(
-  resource: "skills" | "projects",
+  resource: "skills" | "projects" | "certificates",
   parser: (data: unknown, origin: string | null) => T[],
 ): Promise<T[]> {
   if (typeof window !== "undefined") {
@@ -1162,6 +1276,16 @@ export async function getPublicSkills(): Promise<PublicSkill[]> {
 export async function getPublicProjects(): Promise<ProjectItem[]> {
   return fetchTruthResource("projects", (data, origin) =>
     parseProjectEntries(data, origin),
+  );
+}
+
+/**
+ * Reads certificates from TRUTH_SOURCE (about-core GET /api/v1/certificates).
+ * Returns [] when empty or unavailable so zero placeholder certificates are invented.
+ */
+export async function getPublicCertificates(): Promise<CertificateItem[]> {
+  return fetchTruthResource("certificates", (data, origin) =>
+    parseCertificateEntries(data, origin),
   );
 }
 

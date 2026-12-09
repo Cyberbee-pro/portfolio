@@ -1,19 +1,23 @@
 import { Suspense } from "react";
 import {
+  getPublicCertificates,
   getPublicProjects,
   getPublicSiteConfig,
   getPublicSkills,
   resolveProjectsMetadata,
 } from "@/lib/about-core";
+import { CertificatesSection } from "@/components/CertificatesSection";
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
+import { ProjectsToCertificatesShutter } from "@/components/ProjectsToCertificatesShutter";
 import { HeroBurinHatch } from "@/components/ui/hero-burin-hatch";
 
 async function PortfolioEntry() {
-  const [result, skills, projects] = await Promise.all([
+  const [result, skills, projects, certificates] = await Promise.all([
     getPublicSiteConfig(),
     getPublicSkills(),
     getPublicProjects(),
+    getPublicCertificates(),
   ]);
 
   if (!result.ok) {
@@ -27,15 +31,24 @@ async function PortfolioEntry() {
     skills,
     result.config.name,
   );
+  const resolvedCertificates =
+    certificates.length > 0
+      ? certificates
+      : (result.config.certificates ?? []);
 
   return (
-    <HeroRevealStage
-      siteConfig={result.config}
-      skills={skills}
-      projects={resolvedProjects}
-    >
-      <HeroBurinHatch config={result.config} />
-    </HeroRevealStage>
+    <main className="relative w-full bg-[var(--bg-canvas)]">
+      <HeroRevealStage
+        siteConfig={result.config}
+        skills={skills}
+        projects={resolvedProjects}
+      >
+        <HeroBurinHatch config={result.config} />
+      </HeroRevealStage>
+      <ProjectsToCertificatesShutter>
+        <CertificatesSection certificates={resolvedCertificates} />
+      </ProjectsToCertificatesShutter>
+    </main>
   );
 }
 

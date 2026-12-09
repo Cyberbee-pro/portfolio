@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -79,6 +80,28 @@ function formatDateSpan(
   return endDate ? formatSingleDate(endDate) : null;
 }
 
+type ProjectNavigationOrigin = "home" | "all-projects";
+
+const subscribeOriginStore = (callback: () => void) => {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("portfolio:origin-change", callback);
+  return () => {
+    window.removeEventListener("portfolio:origin-change", callback);
+  };
+};
+function readOriginSnapshot(): ProjectNavigationOrigin {
+  if (typeof window === "undefined") return "home";
+  try {
+    return window.sessionStorage.getItem("portfolio:project-origin") ===
+      "all-projects"
+      ? "all-projects"
+      : "home";
+  } catch {
+    return "home";
+  }
+}
+const readServerOriginSnapshot = (): ProjectNavigationOrigin => "home";
+
 /**
  * Split Selected Project Page: left metadata blocks & chips wrapped in `SkillLabel`
  * with mirrored `SkillLabel` Back button; right column unified `SkillLabel` media
@@ -86,9 +109,14 @@ function formatDateSpan(
  */
 export function ProjectDetailView({ project }: ProjectDetailViewProps) {
   const router = useRouter();
-  const { navigateWithShutter } = useSideShutter();
+  const { navigateWithShutter, isTransitioning } = useSideShutter();
   const [coverBroken, setCoverBroken] = useState(false);
   const tabListRef = useRef<HTMLDivElement>(null);
+  const origin = useSyncExternalStore(
+    subscribeOriginStore,
+    readOriginSnapshot,
+    readServerOriginSnapshot,
+  );
 
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -96,8 +124,8 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
 
   useEffect(() => {
     cacheProjectDetail(project);
-    router.prefetch("/");
-  }, [project, router]);
+    router.prefetch(origin === "all-projects" ? "/projects" : "/");
+  }, [project, router, origin]);
 
   const availableTabs = useMemo<MediaTabOption[]>(() => {
     const tabs: MediaTabOption[] = [];
@@ -192,13 +220,28 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
 
   const hasAttribution = Boolean(project.creator || project.forkedFrom);
 
-  const handleBackToProjects = () => {
+  const backLabel =
+    origin === "all-projects" ? "Back to all projects" : "Back to portfolio";
+
+  const handleBackToOrigin = () => {
+    if (isTransitioning) return;
+    let resolvedOrigin: ProjectNavigationOrigin = origin;
     try {
-      window.sessionStorage.setItem("portfolio:return-target", "projects");
+      resolvedOrigin =
+        window.sessionStorage.getItem("portfolio:project-origin") ===
+        "all-projects"
+          ? "all-projects"
+          : "home";
+      if (resolvedOrigin === "home") {
+        window.sessionStorage.setItem("portfolio:return-target", "hero");
+      }
     } catch {
-      // Proceed even if storage is blocked
+      // Proceed cleanly even when storage is restricted
     }
-    navigateWithShutter("/", "reverse");
+    navigateWithShutter(
+      resolvedOrigin === "all-projects" ? "/projects" : "/",
+      "reverse",
+    );
   };
 
   return (
@@ -223,8 +266,8 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
             as="button"
             mirrored
             data-project-back
-            aria-label="Back to portfolio"
-            onClick={handleBackToProjects}
+            aria-label={backLabel}
+            onClick={handleBackToOrigin}
           >
             <span
               aria-hidden="true"
@@ -233,7 +276,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
               ←
             </span>
             <span className="font-mono text-xs text-[var(--ink-primary)]">
-              Back to portfolio
+              {backLabel}
             </span>
             <span
               aria-hidden="true"
