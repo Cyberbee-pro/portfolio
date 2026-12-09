@@ -513,8 +513,11 @@ function parseSingleProject(
     asSafeHttpUrl(item.repositoryUrl, apiOrigin);
   const coverImage =
     asSafeHttpUrl(item.coverImage, apiOrigin) ??
+    asSafeHttpUrl(item.cover, apiOrigin) ??
     asSafeHttpUrl(item.imageUrl, apiOrigin) ??
+    asSafeHttpUrl(item.image, apiOrigin) ??
     asSafeHttpUrl(item.thumbnailUrl, apiOrigin) ??
+    asSafeHttpUrl(item.thumbnail, apiOrigin) ??
     asSafeHttpUrl(item.coverUrl, apiOrigin) ??
     asSafeHttpUrl(item.previewUrl, apiOrigin);
 
@@ -529,7 +532,12 @@ function parseSingleProject(
   const contributors = parseContributors(item.contributors, apiOrigin);
   const video = parseVideoAsset(item.video, coverImage, apiOrigin);
   const model3d = parse3DAsset(
-    item.model3d ?? item["3d"] ?? item.modelUrl ?? item.threeD,
+    item.model3d ??
+      item["3d"] ??
+      item.threeD ??
+      item.threeDModel ??
+      item.modelUrl ??
+      item.glb,
     apiOrigin,
   );
   const gallery = parseGalleryEntries(item.gallery, title, apiOrigin);
@@ -749,35 +757,85 @@ async function fetchTruthResource<T>(
     return [];
   }
 
-  try {
-    const response = await fetch(resolved.endpoint, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(3500),
-    });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(resolved.endpoint, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(3500),
+      });
 
-    if (!response.ok) {
-      return [];
+      if ((response.status === 429 || response.status === 503) && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 280));
+        continue;
+      }
+
+      if (!response.ok) {
+        return [];
+      }
+
+      const payload: unknown = await response.json();
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        !("success" in payload) ||
+        payload.success !== true ||
+        !("data" in payload)
+      ) {
+        return [];
+      }
+
+      return parser(payload.data, resolved.origin);
+    } catch {
+      if (attempt === 1) return [];
     }
-
-    const payload: unknown = await response.json();
-    if (
-      typeof payload !== "object" ||
-      payload === null ||
-      !("success" in payload) ||
-      payload.success !== true ||
-      !("data" in payload)
-    ) {
-      return [];
-    }
-
-    return parser(payload.data, resolved.origin);
-  } catch {
-    return [];
   }
+  return [];
+}
+
+const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
+
+function resolveProjectMetadata(
+  project: ProjectItem,
+  skillNameById: Map<string, string>,
+  ownerName?: string,
+): ProjectItem {
+  const resolvedSkills = project.skills
+    .map((entry) => skillNameById.get(entry.toLowerCase()) ?? entry)
+    .filter((entry) => !OBJECT_ID_REGEX.test(entry));
+
+  const resolvedCreator =
+    project.creator &&
+    ownerName &&
+    project.creator.name.toLowerCase() === "self"
+      ? { ...project.creator, name: ownerName }
+      : project.creator;
+
+  return {
+    ...project,
+    skills: resolvedSkills,
+    creator: resolvedCreator,
+  };
+}
+
+/**
+ * Resolves unpopulated skill ObjectIds and owner self-references cleanly
+ * without firing redundant backend API requests.
+ */
+export function resolveProjectsMetadata(
+  projects: ProjectItem[],
+  skills: PublicSkill[],
+  ownerName?: string,
+): ProjectItem[] {
+  const skillNameById = new Map(
+    skills.map((skill) => [skill.id.toLowerCase(), skill.name]),
+  );
+  return projects.map((project) =>
+    resolveProjectMetadata(project, skillNameById, ownerName),
+  );
 }
 
 /**
@@ -814,14 +872,22 @@ export async function getPublicProjectBySlug(
     return { ok: false, reason: "not_found" };
   }
 
-  const [configResult, projectsList] = await Promise.all([
+  const [configResult, skillsList, projectsList] = await Promise.all([
     getPublicSiteConfig(),
-    getPublicProjects(),
+    getPublicSkills(),
+    fetchTruthResource("projects", (data, origin) =>
+      parseProjectEntries(data, origin),
+    ),
   ]);
 
   if (!configResult.ok) {
     return { ok: false, reason: configResult.reason };
   }
+
+  const skillNameById = new Map(
+    skillsList.map((skill) => [skill.id.toLowerCase(), skill.name]),
+  );
+  const ownerName = configResult.config.name;
 
   const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, "projects");
   if (resolved.endpoint) {
@@ -848,7 +914,15 @@ export async function getPublicProjectBySlug(
             resolved.origin,
           );
           if (single) {
-            return { ok: true, project: single, config: configResult.config };
+            return {
+              ok: true,
+              project: resolveProjectMetadata(
+                single,
+                skillNameById,
+                ownerName,
+              ),
+              config: configResult.config,
+            };
           }
         }
       }
@@ -869,5 +943,9 @@ export async function getPublicProjectBySlug(
     return { ok: false, reason: "not_found" };
   }
 
-  return { ok: true, project: matched, config: configResult.config };
+  return {
+    ok: true,
+    project: resolveProjectMetadata(matched, skillNameById, ownerName),
+    config: configResult.config,
+  };
 }

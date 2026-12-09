@@ -23,7 +23,8 @@ export function ProjectCard({
 }: ProjectCardProps) {
   const [imageBroken, setImageBroken] = useState(false);
   const formattedIndex = `[${String(index + 1).padStart(2, "0")}]`;
-  const coverSrc = project.coverImage ?? project.imageUrl;
+  const coverSrc =
+    project.coverImage ?? project.imageUrl ?? project.gallery[0]?.image ?? null;
   const chipList =
     project.skills.length > 0 ? project.skills : project.tags;
   const hasLinks = Boolean(project.deployedLink || project.github);
@@ -80,7 +81,7 @@ export function ProjectCard({
               loading="lazy"
               decoding="async"
               onError={() => setImageBroken(true)}
-              className="aspect-video w-full object-cover"
+              className="aspect-video w-full bg-[var(--bg-canvas)] object-contain"
             />
           </div>
         )}
@@ -120,7 +121,7 @@ export function ProjectCard({
         </h3>
 
         {project.description && (
-          <p className="line-clamp-3 text-[length:var(--project-body-size)] leading-[1.55] text-[var(--ink-secondary)]">
+          <p className="line-clamp-2 text-[length:var(--project-body-size)] leading-[1.5] text-[var(--ink-secondary)]">
             {project.description}
           </p>
         )}
@@ -130,7 +131,7 @@ export function ProjectCard({
             aria-label={`${project.title} stack`}
             className="flex flex-wrap gap-1.5"
           >
-            {chipList.slice(0, 6).map((tag) => (
+            {chipList.slice(0, 4).map((tag) => (
               <li
                 key={tag}
                 className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[length:var(--project-meta-size)] text-[var(--text-muted)]"

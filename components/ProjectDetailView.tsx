@@ -1,14 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectItem } from "@/lib/about-core";
 import { AnimatedTooltip } from "@/components/ui/animated-tooltip";
 import { ArcGallery } from "@/components/ui/arc-gallery";
 import { Pragen3DShowcase } from "@/components/ui/Pragen3DShowcase";
+import { SkillLabel } from "@/components/ui/SkillLabel";
 import { useSideShutter } from "@/components/ui/SideShutterTransition";
 
 export interface ProjectDetailViewProps {
   project: ProjectItem;
+}
+
+type MediaTabId = "cover" | "video" | "model3d" | "gallery";
+
+interface MediaTabOption {
+  id: MediaTabId;
+  label: string;
+}
+
+function formatSingleDate(raw: string): string {
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return raw;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(parsed));
 }
 
 function formatDateSpan(
@@ -16,18 +34,74 @@ function formatDateSpan(
   endDate: string | null,
 ): string | null {
   if (!startDate && !endDate) return null;
-  if (startDate && endDate) return `${startDate} — ${endDate}`;
-  if (startDate) return `${startDate} — Present`;
-  return endDate;
+  if (startDate && endDate) {
+    return `${formatSingleDate(startDate)} — ${formatSingleDate(endDate)}`;
+  }
+  if (startDate) return `${formatSingleDate(startDate)} — Present`;
+  return endDate ? formatSingleDate(endDate) : null;
 }
 
 /**
- * Split Selected Project Page layout: text/metadata left (`lg:col-span-5`)
- * paired with cover image, video player, `Pragen3DShowcase`, and `ArcGallery` right (`lg:col-span-7`).
+ * Split Selected Project Page: left metadata blocks & chips wrapped in `SkillLabel`
+ * with mirrored `SkillLabel` Back button; right column unified `SkillLabel` media
+ * tab switcher toggling cleanly between Cover, Video, 3D, and Gallery.
  */
 export function ProjectDetailView({ project }: ProjectDetailViewProps) {
   const { navigateWithShutter } = useSideShutter();
   const [coverBroken, setCoverBroken] = useState(false);
+  const tabListRef = useRef<HTMLDivElement>(null);
+
+  const availableTabs = useMemo<MediaTabOption[]>(() => {
+    const tabs: MediaTabOption[] = [];
+    if (project.coverImage && !coverBroken) {
+      tabs.push({ id: "cover", label: "Cover" });
+    }
+    if (project.video) {
+      tabs.push({ id: "video", label: "Video" });
+    }
+    if (project.model3d) {
+      tabs.push({ id: "model3d", label: "3D" });
+    }
+    if (project.gallery.length > 0) {
+      tabs.push({ id: "gallery", label: "Gallery" });
+    }
+    return tabs;
+  }, [project.coverImage, project.video, project.model3d, project.gallery.length, coverBroken]);
+
+  const [selectedTab, setSelectedTab] = useState<MediaTabId | null>(
+    availableTabs[0]?.id ?? null,
+  );
+  const activeTab =
+    availableTabs.find((t) => t.id === selectedTab)?.id ??
+    availableTabs[0]?.id ??
+    null;
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLElement>,
+    currentIndex: number,
+  ) => {
+    if (availableTabs.length <= 1) return;
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % availableTabs.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + availableTabs.length) % availableTabs.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = availableTabs.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const targetTab = availableTabs[nextIndex];
+    if (!targetTab) return;
+    setSelectedTab(targetTab.id);
+    const nextBtn = tabListRef.current?.querySelector<HTMLElement>(
+      `#media-tab-${targetTab.id}`,
+    );
+    nextBtn?.focus();
+  };
 
   const dateSpan = formatDateSpan(project.startDate, project.endDate);
   const contributorItems = project.contributors.map((person, idx) => ({
@@ -39,12 +113,15 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
   }));
 
   const hasAttribution = Boolean(project.creator || project.forkedFrom);
-  const hasAnyRightMedia = Boolean(
-    (project.coverImage && !coverBroken) ||
-      project.video ||
-      project.model3d ||
-      project.gallery.length > 0,
-  );
+
+  const handleBackToProjects = () => {
+    try {
+      window.sessionStorage.setItem("portfolio:return-target", "projects");
+    } catch {
+      // Proceed even if storage is blocked
+    }
+    navigateWithShutter("/", "reverse");
+  };
 
   return (
     <main
@@ -52,16 +129,28 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
       className="min-h-dvh w-full bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
     >
       <div className="mx-auto w-full max-w-[var(--project-detail-max-w)] px-[var(--stage-inset)] py-[var(--frame-pad)]">
-        <div className="mb-8 flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-          <button
-            type="button"
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
+          <SkillLabel
+            as="button"
+            mirrored
             data-project-back
-            onClick={() => navigateWithShutter("/", "reverse")}
-            className="inline-flex items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+            aria-label="Back to portfolio"
+            onClick={handleBackToProjects}
           >
-            <span aria-hidden="true">←</span>
-            <span>Back to portfolio</span>
-          </button>
+            <span
+              aria-hidden="true"
+              className="font-mono text-xs text-[var(--accent-pink)]"
+            >
+              ←
+            </span>
+            <span className="font-mono text-xs text-[var(--ink-primary)]">
+              Back to portfolio
+            </span>
+            <span
+              aria-hidden="true"
+              className="inline-block size-2 shrink-0 bg-[var(--accent-pink)]"
+            />
+          </SkillLabel>
 
           {project.category && (
             <span className="font-mono text-xs text-[var(--text-muted)]">
@@ -71,106 +160,128 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
         </div>
 
         <div className="grid grid-cols-1 gap-[var(--project-detail-gap)] lg:grid-cols-12 lg:items-start">
-          {/* Left column: Text & metadata */}
+          {/* Left column: All metadata blocks & chips in SkillLabel */}
           <div
             data-project-detail-left
             className="flex flex-col gap-6 lg:col-span-5 lg:sticky lg:top-[var(--stage-inset)]"
           >
-            <div className="flex flex-wrap items-center gap-2.5">
-              {project.status && (
-                <span className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--ink-primary)]">
-                  {project.status}
-                </span>
-              )}
-              {project.featured && (
-                <span className="border border-[var(--accent-pink)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--accent-pink)]">
-                  Featured
-                </span>
-              )}
-              {dateSpan && (
-                <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-                  {dateSpan}
-                </span>
-              )}
-            </div>
+            {(project.status || project.featured || dateSpan) && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                {project.status && (
+                  <span className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--ink-primary)]">
+                    {project.status}
+                  </span>
+                )}
+                {project.featured && (
+                  <span className="border border-[var(--accent-pink)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--accent-pink)]">
+                    Featured
+                  </span>
+                )}
+                {dateSpan && (
+                  <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                    {dateSpan}
+                  </span>
+                )}
+              </div>
+            )}
 
-            <h1 className="font-pixel text-[length:var(--project-detail-title-size)] font-medium leading-[1.08] tracking-[-0.025em] text-[var(--ink-primary)]">
-              {project.title}
-            </h1>
+            <SkillLabel block data-project-title-box>
+              <h1 className="font-pixel text-[length:var(--project-detail-title-size)] font-medium leading-[1.08] tracking-[-0.025em] text-[var(--ink-primary)]">
+                {project.title}
+              </h1>
+            </SkillLabel>
 
             {project.description && (
-              <p className="text-base leading-relaxed text-[var(--ink-secondary)]">
-                {project.description}
-              </p>
+              <SkillLabel block data-project-desc-box>
+                <p className="text-base leading-[1.6] text-[var(--ink-secondary)]">
+                  {project.description}
+                </p>
+              </SkillLabel>
             )}
 
             {hasAttribution && (
-              <dl className="grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-4 font-mono text-xs sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
                 {project.creator && (
-                  <div>
-                    <dt className="text-[var(--text-muted)]">
-                      {project.creator.role}
-                    </dt>
-                    <dd className="mt-1 text-[var(--ink-primary)]">
-                      {project.creator.url ? (
-                        <a
-                          href={project.creator.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline decoration-[var(--border-subtle)] underline-offset-4 hover:text-[var(--accent-pink)]"
-                        >
-                          {project.creator.name}
-                        </a>
-                      ) : (
-                        project.creator.name
-                      )}
-                    </dd>
-                  </div>
+                  <SkillLabel block data-project-host-box>
+                    <div className="flex flex-col gap-1 font-mono text-xs">
+                      <span className="text-[var(--text-muted)]">
+                        {project.creator.role}
+                      </span>
+                      <span className="text-[var(--ink-primary)]">
+                        {project.creator.url ? (
+                          <a
+                            href={project.creator.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline decoration-[var(--border-subtle)] underline-offset-4 hover:text-[var(--accent-pink)]"
+                          >
+                            {project.creator.name}
+                          </a>
+                        ) : (
+                          project.creator.name
+                        )}
+                      </span>
+                    </div>
+                  </SkillLabel>
                 )}
 
                 {project.forkedFrom && (
-                  <div>
-                    <dt className="text-[var(--text-muted)]">Forked from</dt>
-                    <dd className="mt-1 text-[var(--ink-primary)]">
-                      {project.forkedFrom.url ? (
-                        <a
-                          href={project.forkedFrom.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline decoration-[var(--border-subtle)] underline-offset-4 hover:text-[var(--accent-pink)]"
-                        >
-                          {project.forkedFrom.name}
-                        </a>
-                      ) : (
-                        project.forkedFrom.name
-                      )}
-                    </dd>
-                  </div>
+                  <SkillLabel block data-project-forked-box>
+                    <div className="flex flex-col gap-1 font-mono text-xs">
+                      <span className="text-[var(--text-muted)]">
+                        Forked from
+                      </span>
+                      <span className="text-[var(--ink-primary)]">
+                        {project.forkedFrom.url ? (
+                          <a
+                            href={project.forkedFrom.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline decoration-[var(--border-subtle)] underline-offset-4 hover:text-[var(--accent-pink)]"
+                          >
+                            {project.forkedFrom.name}
+                          </a>
+                        ) : (
+                          project.forkedFrom.name
+                        )}
+                      </span>
+                    </div>
+                  </SkillLabel>
                 )}
-              </dl>
+              </div>
             )}
 
             {contributorItems.length > 0 && (
               <div className="border-t border-[var(--border-subtle)] pt-4">
-                <h2 className="mb-3 font-mono text-xs text-[var(--text-muted)]">
+                <h2 className="mb-6 font-mono text-xs text-[var(--text-muted)]">
                   Contributors
                 </h2>
-                <AnimatedTooltip items={contributorItems} className="pl-1" />
+                <AnimatedTooltip
+                  items={contributorItems}
+                  className="pl-1 pt-2"
+                />
               </div>
             )}
 
             {project.skills.length > 0 && (
               <div className="border-t border-[var(--border-subtle)] pt-4">
-                <h2 className="mb-2.5 font-mono text-xs text-[var(--text-muted)]">
+                <h2 className="mb-3 font-mono text-xs text-[var(--text-muted)]">
                   Skills
                 </h2>
-                <ul className="flex flex-wrap gap-2">
-                  {project.skills.map((skill) => (
-                    <li
-                      key={skill}
-                      className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-xs text-[var(--ink-primary)]"
-                    >
-                      {skill}
+                <ul className="flex flex-wrap gap-4" data-project-skills-list>
+                  {project.skills.map((skillName, idx) => (
+                    <li key={skillName} className="inline-flex">
+                      <SkillLabel
+                        skill={{
+                          id: skillName,
+                          name: skillName,
+                          type: "project",
+                          logoUrl: null,
+                          featured: false,
+                          weight: 0,
+                        }}
+                        index={idx}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -179,16 +290,13 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
 
             {project.tags.length > 0 && (
               <div className="border-t border-[var(--border-subtle)] pt-4">
-                <h2 className="mb-2.5 font-mono text-xs text-[var(--text-muted)]">
+                <h2 className="mb-3 font-mono text-xs text-[var(--text-muted)]">
                   Tags
                 </h2>
-                <ul className="flex flex-wrap gap-2">
+                <ul className="flex flex-wrap gap-4" data-project-tags-list>
                   {project.tags.map((tag) => (
-                    <li
-                      key={tag}
-                      className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--text-muted)]"
-                    >
-                      {tag}
+                    <li key={tag} className="inline-flex">
+                      <SkillLabel as="span" label={tag} />
                     </li>
                   ))}
                 </ul>
@@ -236,54 +344,111 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
             )}
           </div>
 
-          {/* Right column: Visual media */}
+          {/* Right column: Single unified showcase powered by SkillLabel switcher */}
           <div
             data-project-detail-right
-            className="flex flex-col gap-6 lg:col-span-7"
+            className="flex flex-col gap-5 lg:col-span-7"
           >
-            {project.coverImage && !coverBroken && (
-              <figure className="border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={project.coverImage}
-                  alt={`${project.title} cover image`}
-                  onError={() => setCoverBroken(true)}
-                  className="aspect-video w-full object-cover"
-                />
-              </figure>
-            )}
-
-            {project.video && (
-              <div className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
-                <video
-                  controls
-                  playsInline
-                  preload="metadata"
-                  poster={project.video.poster ?? undefined}
-                  src={project.video.url}
-                  className="aspect-video w-full bg-[var(--bg-canvas)] object-cover"
-                />
-              </div>
-            )}
-
-            {project.model3d && (
-              <Pragen3DShowcase
-                asset={project.model3d}
-                projectTitle={project.title}
-              />
-            )}
-
-            {project.gallery.length > 0 && (
-              <div className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] pt-3">
-                <div className="flex items-center justify-between px-4 pb-1 font-mono text-xs text-[var(--text-muted)]">
-                  <span>Gallery</span>
-                  <span>Drag, scroll, or use arrow keys</span>
+            {availableTabs.length > 0 && activeTab ? (
+              <>
+                <div
+                  ref={tabListRef}
+                  role="tablist"
+                  aria-label="Project visual media switcher"
+                  data-media-tablist
+                  className="flex flex-wrap items-center gap-4"
+                >
+                  {availableTabs.map((tab, idx) => {
+                    const isSelected = tab.id === activeTab;
+                    return (
+                      <SkillLabel
+                        key={tab.id}
+                        as="button"
+                        id={`media-tab-${tab.id}`}
+                        role="tab"
+                        aria-selected={isSelected}
+                        aria-controls={`media-panel-${tab.id}`}
+                        tabIndex={isSelected ? 0 : -1}
+                        active={isSelected}
+                        data-media-tab={tab.id}
+                        onClick={() => setSelectedTab(tab.id)}
+                        onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block size-2 shrink-0 ${
+                            isSelected
+                              ? "bg-[var(--accent-pink)]"
+                              : "bg-[var(--text-muted)]"
+                          }`}
+                        />
+                        <span
+                          className={`font-mono text-xs ${
+                            isSelected
+                              ? "text-[var(--ink-primary)]"
+                              : "text-[var(--ink-secondary)]"
+                          }`}
+                        >
+                          {tab.label}
+                        </span>
+                      </SkillLabel>
+                    );
+                  })}
                 </div>
-                <ArcGallery items={project.gallery} />
-              </div>
-            )}
 
-            {!hasAnyRightMedia && (
+                <div
+                  id={`media-panel-${activeTab}`}
+                  role="tabpanel"
+                  aria-labelledby={`media-tab-${activeTab}`}
+                  data-media-tabpanel={activeTab}
+                  className="w-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  {activeTab === "cover" && project.coverImage && (
+                    <figure className="w-full bg-[var(--bg-canvas)]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={project.coverImage}
+                        alt={`${project.title} cover image`}
+                        onError={() => setCoverBroken(true)}
+                        className="block max-h-[34rem] w-full object-contain"
+                      />
+                    </figure>
+                  )}
+
+                  {activeTab === "video" && project.video && (
+                    <video
+                      controls
+                      playsInline
+                      preload="metadata"
+                      poster={project.video.poster ?? undefined}
+                      src={project.video.url}
+                      className="block max-h-[34rem] w-full bg-[var(--bg-canvas)] object-contain"
+                    />
+                  )}
+
+                  {activeTab === "model3d" && project.model3d && (
+                    <Pragen3DShowcase
+                      asset={project.model3d}
+                      projectTitle={project.title}
+                      className="border-0"
+                    />
+                  )}
+
+                  {activeTab === "gallery" && project.gallery.length > 0 && (
+                    <div className="pt-3">
+                      <div className="flex items-center justify-between px-4 pb-1 font-mono text-xs text-[var(--text-muted)]">
+                        <span>Gallery</span>
+                        <span>Drag, scroll, or use arrow keys</span>
+                      </div>
+                      <ArcGallery
+                        key={`${project.slug}-gallery`}
+                        items={project.gallery}
+                      />
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
               <div className="flex min-h-48 items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 font-mono text-xs text-[var(--text-muted)]">
                 No visual media assets attached to this project entry.
               </div>

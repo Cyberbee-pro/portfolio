@@ -135,7 +135,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
         data-side-shutter
         data-shutter-phase={phase}
         data-shutter-dir={direction}
-        data-shutter-active={phase !== "idle" ? "true" : "false"}
+        data-shutter-active={phase === "closing" ? "true" : "false"}
         aria-hidden="true"
         className="side-shutter-overlay"
       >

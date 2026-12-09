@@ -78,6 +78,7 @@ export function HeroRevealStage({
   const [prevCanTriggerRecon, setPrevCanTriggerRecon] = useState(false);
   const bioHostRef = useRef<HTMLDivElement | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const returningToProjectsRef = useRef(false);
 
   const canTriggerRecon = isScreenActive && !isNextPageActive;
   if (canTriggerRecon !== prevCanTriggerRecon) {
@@ -202,8 +203,52 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
+    let isReturningToProjects = false;
+    try {
+      if (window.sessionStorage.getItem("portfolio:return-target") === "projects") {
+        window.sessionStorage.removeItem("portfolio:return-target");
+        isReturningToProjects = true;
+      }
+    } catch {
+      isReturningToProjects = false;
+    }
+
+    returningToProjectsRef.current = isReturningToProjects;
+
     if ("scrollRestoration" in window.history) {
       window.history.scrollRestoration = "manual";
+    }
+
+    if (isReturningToProjects) {
+      hasExpandedRef.current = true;
+      isCompiledRef.current = true;
+      targetProgressRef.current = 100;
+
+      if (runnerRef.current) {
+        runnerRef.current.dataset.done = "true";
+      }
+      const revealEls = [
+        frameRef.current,
+        pinkLayerRef.current,
+        blackLayerRef.current,
+        promptRef.current,
+        crtWrapperRef.current?.querySelector<HTMLElement>("[data-crt-stage]"),
+      ];
+      for (const el of revealEls) {
+        if (el) el.dataset.revealed = "true";
+      }
+
+      document.documentElement.style.overflow = "";
+      document.documentElement.style.overscrollBehavior = "";
+      document.body.style.overflow = "";
+      document.body.style.overscrollBehavior = "";
+      document.body.style.paddingRight = "";
+
+      queueMicrotask(() => {
+        setHeroRevealed(true);
+        setIsLoaderBlocking(false);
+      });
+      return;
     }
 
     let userScrolled = false;
@@ -249,11 +294,12 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    if (!isLoaderBlocking) return;
+    if (!isLoaderBlocking || returningToProjectsRef.current) return;
     return acquireScrollLock({ pinToTop: true });
   }, [isLoaderBlocking]);
 
   useEffect(() => {
+    if (hasExpandedRef.current) return;
     let rafId: number | null = null;
     let settleBeatTimerId: number | null = null;
     let displayValue = 0;
@@ -399,7 +445,7 @@ export function HeroRevealStage({
       return Math.min(1, Math.max(0, -rect.top / maxScroll));
     };
 
-    const applyScrollProgress = (p: number) => {
+    const applyScrollProgress = (p: number, immediate = false) => {
       const entryProgress = Math.min(1, Math.max(0, p / 0.38));
       const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.4) / 0.14));
       const nextPageProgress = Math.min(1, Math.max(0, (p - 0.56) / 0.12));
@@ -464,12 +510,12 @@ export function HeroRevealStage({
         }
       };
 
-      if (isExitingToNext !== isWipeTriggered) {
+      if (isExitingToNext !== isWipeTriggered || immediate) {
         isWipeTriggered = isExitingToNext;
         clearNextPageTimer();
 
         if (isExitingToNext) {
-          if (wipeTotalMs <= 0) {
+          if (wipeTotalMs <= 0 || immediate) {
             setNextPageState(true);
           } else {
             nextPageTimerId = window.setTimeout(() => {
@@ -497,12 +543,12 @@ export function HeroRevealStage({
         }
       };
 
-      if (isExitingToProjects !== isProjectsWipeTriggered) {
+      if (isExitingToProjects !== isProjectsWipeTriggered || immediate) {
         isProjectsWipeTriggered = isExitingToProjects;
         clearProjectsPageTimer();
 
         if (isExitingToProjects) {
-          if (wipeTotalMs <= 0) {
+          if (wipeTotalMs <= 0 || immediate) {
             setProjectsPageState(true);
           } else {
             projectsPageTimerId = window.setTimeout(() => {
@@ -583,14 +629,37 @@ export function HeroRevealStage({
     });
     resizeObserver.observe(runwayEl);
 
-    targetScroll = computeScrollProgress();
-    smoothedScroll = targetScroll;
-    applyScrollProgress(smoothedScroll);
+    let returnAlignRaf = 0;
+    if (returningToProjectsRef.current) {
+      const snapToProjects = () => {
+        const maxScroll = Math.max(1, runwayEl.offsetHeight - window.innerHeight);
+        const projectsEntryP = 0.895;
+        window.scrollTo({
+          top: Math.round(maxScroll * projectsEntryP),
+          left: 0,
+          behavior: "instant",
+        });
+        targetScroll = projectsEntryP;
+        smoothedScroll = projectsEntryP;
+        applyScrollProgress(projectsEntryP, true);
+      };
+      snapToProjects();
+      // Re-align after child ResizeObserver / --projects-batch-count updates runway height
+      returnAlignRaf = window.requestAnimationFrame(() => {
+        snapToProjects();
+        returningToProjectsRef.current = false;
+      });
+    } else {
+      targetScroll = computeScrollProgress();
+      smoothedScroll = targetScroll;
+      applyScrollProgress(smoothedScroll);
+    }
 
     window.addEventListener("scroll", syncScrollTarget, { passive: true });
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      if (returnAlignRaf) window.cancelAnimationFrame(returnAlignRaf);
       stopScrollLoop();
       clearNextPageTimer();
       clearProjectsPageTimer();
