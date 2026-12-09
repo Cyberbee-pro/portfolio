@@ -109,7 +109,15 @@
   --glyph-cell: 15;
 
   /* Scroll runway (Page 1 CRT entry -> Page 2 Skills -> Page 3 Projects) */
-  --scroll-runway-height: 440dvh;
+  --scroll-runway-height: 460dvh;
+  --hero-entry-span: 0.36;
+  --hero-bio-swap-start: 0.38;
+  --hero-bio-swap-span: 0.13;
+  --skills-runway-start: 0.53;
+  --skills-runway-span: 0.11;
+  --projects-runway-start: 0.69;
+  --projects-runway-span: 0.12;
+  --stage-wipe-threshold: 0.25;
 
   /* Bottom-to-top dual-layer page wipe & section shell tokens */
   --page-wipe-lead-delay-ms: 90ms;
@@ -120,9 +128,8 @@
   --projects-wipe-z: 35;
   --projects-page-z: 40;
   --cert-shutter-z: 45;
-  --cert-shutter-stagger: 0.18;
-  --cert-shutter-damping: 0.18;
-  --cert-shutter-open-span: 0.45;
+  --cert-page-z: 50;
+  --cert-shutter-threshold: 0.08;
 
   /* PixelSkillsBanner pastel-neon mosaic header tokens */
   --pixel-banner-height: 13.5rem;
@@ -188,10 +195,10 @@
 
   /* SkillsSection & SkillLabel tokens */
   --skills-section-max-w: 72rem;
-  --skills-grid-gap: 1.125rem;
-  --skills-top-gap: 1rem;
-  --skills-bottom-pad: 1rem;
-  --skills-badge-gap: 0.75rem;
+  --skills-grid-gap: 1rem;
+  --skills-top-gap: 0.875rem;
+  --skills-bottom-pad: 0.75rem;
+  --skills-badge-gap: 0.625rem;
   --skills-grid-cell: 24px;
   --skill-label-pad-x: 0.75rem;
   --skill-label-pad-y: 0.5rem;
@@ -201,15 +208,18 @@
   --skill-name-size: clamp(1rem, 1.15vw, 1.125rem);
   --skill-index-size: 0.75rem;
   --skill-enter-y: 20;
-  --skill-enter-ms: 240;
-  --skill-stagger-ms: 20;
-  --skills-post-rain-delay-ms: 30ms;
+  --skill-enter-ms: 200;
+  --skill-stagger-ms: 15;
+  --skills-post-rain-delay-ms: 20ms;
 
   /* ProjectsSection & ProjectCard print-press tokens */
   --projects-section-max-w: 76rem;
-  --projects-grid-gap: 1.25rem;
+  --projects-grid-gap: 1.375rem;
   --projects-header-gap: 1.25rem;
   --projects-cards-gap: 1.5rem;
+  --projects-stage-pad-top: 2rem;
+  --projects-stage-pad-bottom: 3rem;
+  --projects-scroll-buffer: 5rem;
   --projects-heading-size: calc(var(--skill-category-size) * var(--type-ratio-phi));
   --certificates-heading-size: clamp(1.5rem, 6.2vw, var(--projects-heading-size));
   --project-title-size: calc(1rem * var(--type-ratio-phi));
@@ -338,13 +348,13 @@
     --burin-stage-size: min(38vw, 66dvh);
     --burin-card-pad-x: var(--card-pad-x);
     --burin-card-pad-y: var(--card-pad-y);
-    --skills-grid-gap: 1.375rem;
-    --skills-top-gap: 1.25rem;
-    --skills-bottom-pad: 1.25rem;
-    --skills-badge-gap: 0.875rem;
+    --skills-grid-gap: 1.25rem;
+    --skills-top-gap: 1rem;
+    --skills-bottom-pad: 0.875rem;
+    --skills-badge-gap: 0.75rem;
     --skill-label-pad-x: 1rem;
     --skill-label-pad-y: 0.625rem;
-    --pixel-banner-height: 21rem;
+    --pixel-banner-height: 19rem;
     --pixel-banner-subdivisions: 2;
   }
 }
@@ -984,52 +994,31 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   pointer-events: auto;
 }
 
-/* Scroll-driven boundary shutter between ProjectsSection and CertificatesSection */
+/* Threshold-triggered stage shutter between ProjectsSection and CertificatesSection */
 .cert-boundary-runway {
   position: relative;
   width: 100%;
+  min-height: 100dvh;
   background-color: var(--bg-canvas);
-}
-
-.cert-boundary-sticky {
-  position: sticky;
-  top: 0;
-  width: 100%;
 }
 
 .cert-boundary-shutter {
   position: fixed;
   inset: 0;
   z-index: var(--cert-shutter-z);
-  pointer-events: none;
-  overflow: hidden;
-  visibility: hidden;
 }
 
-.cert-boundary-shutter[data-active="true"] {
-  visibility: visible;
-}
-
-.cert-boundary-shutter-layer {
-  position: absolute;
-  inset: 0;
-  will-change: auto;
-}
-
-.cert-boundary-shutter[data-active="true"] .cert-boundary-shutter-layer {
-  will-change: transform;
-}
-
-.cert-boundary-shutter-pink {
-  z-index: 1;
-  background-color: var(--accent-pink);
-  transform: translate3d(0, 102%, 0);
-}
-
-.cert-boundary-shutter-black {
-  z-index: 2;
+.cert-boundary-shell {
+  position: relative;
+  z-index: var(--cert-page-z);
   background-color: var(--bg-canvas);
-  transform: translate3d(0, 102%, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-cert-boundary-shell][data-active="true"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Interactive Page 1 bio trigger & macOS bash VisitorReconModal */
@@ -1390,8 +1379,7 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
   [data-page-wipe-stage],
   .page-wipe-layer,
-  [data-cert-boundary-shutter],
-  .cert-boundary-shutter-layer {
+  [data-cert-boundary-shutter] {
     display: none !important;
     transition: none !important;
   }
@@ -1400,8 +1388,14 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
     min-height: 0 !important;
   }
 
-  .cert-boundary-sticky {
-    position: static !important;
+  .projects-scroll-buffer {
+    display: none !important;
+  }
+
+  .cert-boundary-shell,
+  [data-cert-boundary-shell] {
+    opacity: 1 !important;
+    pointer-events: auto !important;
   }
 
   [data-skills-section] [data-skill-category],

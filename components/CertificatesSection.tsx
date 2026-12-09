@@ -31,6 +31,7 @@ export function CertificatesSection({
   const revealTlRef = useRef<Timeline | null>(null);
   const exitTlRef = useRef<Timeline | null>(null);
   const hasEnteredRef = useRef(false);
+  const hasCompletedRevealRef = useRef(false);
   const isExitingRef = useRef(false);
   const [isInView, setIsInView] = useState(false);
   const [isBoundaryRevealed, setIsBoundaryRevealed] = useState(true);
@@ -44,7 +45,13 @@ export function CertificatesSection({
       "[data-boundary-revealed]",
     );
 
+    const syncViewportState = () => {
+      const rect = sectionEl.getBoundingClientRect();
+      setIsInView(rect.top < window.innerHeight * 0.96 && rect.bottom > 0);
+    };
+
     const syncBoundary = () => {
+      syncViewportState();
       if (!boundaryHost) {
         setIsBoundaryRevealed(true);
         return;
@@ -55,10 +62,6 @@ export function CertificatesSection({
     };
 
     const checkInViewport = () => {
-      const rect = sectionEl.getBoundingClientRect();
-      if (rect.top < window.innerHeight * 0.96 && rect.bottom > 0) {
-        setIsInView(true);
-      }
       syncBoundary();
     };
 
@@ -124,14 +127,20 @@ export function CertificatesSection({
       }
     };
 
+    const isInstantReturn =
+      sectionEl
+        .closest("[data-boundary-revealed]")
+        ?.getAttribute("data-instant-reveal") === "true";
+
     revealTlRef.current?.cancel();
     revealTlRef.current = null;
     exitTlRef.current?.cancel();
     exitTlRef.current = null;
     isExitingRef.current = false;
 
-    if (reduced) {
+    if (reduced || (isInView && isBoundaryRevealed && isInstantReturn)) {
       hasEnteredRef.current = true;
+      hasCompletedRevealRef.current = true;
       setRevealed(true);
       clearInline();
       return;
@@ -140,6 +149,7 @@ export function CertificatesSection({
     if (!isInView || !isBoundaryRevealed) {
       if (!isBoundaryRevealed) {
         hasEnteredRef.current = false;
+        hasCompletedRevealRef.current = false;
         setRevealed(false);
         clearInline();
       } else if (!hasEnteredRef.current) {
@@ -150,11 +160,14 @@ export function CertificatesSection({
     }
 
     if (hasEnteredRef.current) {
-      setRevealed(true);
-      clearInline();
+      if (hasCompletedRevealRef.current) {
+        setRevealed(true);
+        clearInline();
+      }
       return;
     }
     hasEnteredRef.current = true;
+    hasCompletedRevealRef.current = false;
 
     const styles = getComputedStyle(document.documentElement);
     const ease = cubicBezier(
@@ -172,6 +185,7 @@ export function CertificatesSection({
       defaults: { ease },
       onComplete: () => {
         if (!hasEnteredRef.current) return;
+        hasCompletedRevealRef.current = true;
         setRevealed(true);
         clearInline();
       },
@@ -196,6 +210,9 @@ export function CertificatesSection({
 
     return () => {
       isExitingRef.current = false;
+      if (!hasCompletedRevealRef.current) {
+        hasEnteredRef.current = false;
+      }
       revealTlRef.current?.cancel();
       revealTlRef.current = null;
       exitTlRef.current?.cancel();

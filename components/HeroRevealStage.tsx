@@ -20,7 +20,10 @@ import { HoloMosaic } from "@/components/ui/HoloMosaic";
 import { ProjectsSection } from "@/components/ProjectsSection";
 import { SkillsSection } from "@/components/SkillsSection";
 import { VisitorReconModal } from "@/components/ui/VisitorReconModal";
-import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
+import {
+  readCssDurationMs,
+  readCssFloat,
+} from "@/components/ui/PixelSkillsBanner";
 import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
 import { persistPortfolioCache } from "@/lib/portfolio-cache";
 import {
@@ -425,6 +428,33 @@ export function HeroRevealStage({
       : parseCssMs("--page-wipe-lead-delay-ms") +
         parseCssMs("--page-wipe-delay-ms") +
         parseCssMs("--page-wipe-ms");
+    const entrySpan = Math.max(
+      0.1,
+      readCssFloat(rootStyles, "--hero-entry-span", 0.36),
+    );
+    const bioSwapStart = readCssFloat(rootStyles, "--hero-bio-swap-start", 0.38);
+    const bioSwapSpan = Math.max(
+      0.05,
+      readCssFloat(rootStyles, "--hero-bio-swap-span", 0.13),
+    );
+    const skillsStart = readCssFloat(rootStyles, "--skills-runway-start", 0.53);
+    const skillsSpan = Math.max(
+      0.05,
+      readCssFloat(rootStyles, "--skills-runway-span", 0.11),
+    );
+    const projectsStart = readCssFloat(
+      rootStyles,
+      "--projects-runway-start",
+      0.69,
+    );
+    const projectsSpan = Math.max(
+      0.05,
+      readCssFloat(rootStyles, "--projects-runway-span", 0.12),
+    );
+    const wipeThreshold = Math.min(
+      0.9,
+      Math.max(0.05, readCssFloat(rootStyles, "--stage-wipe-threshold", 0.25)),
+    );
 
     let targetScroll = 0;
     let smoothedScroll = 0;
@@ -456,10 +486,19 @@ export function HeroRevealStage({
     };
 
     const applyScrollProgress = (p: number, immediate = false) => {
-      const entryProgress = Math.min(1, Math.max(0, p / 0.38));
-      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.4) / 0.14));
-      const nextPageProgress = Math.min(1, Math.max(0, (p - 0.56) / 0.12));
-      const projectsProgress = Math.min(1, Math.max(0, (p - 0.84) / 0.16));
+      const entryProgress = Math.min(1, Math.max(0, p / entrySpan));
+      const bioSwapProgress = Math.min(
+        1,
+        Math.max(0, (p - bioSwapStart) / bioSwapSpan),
+      );
+      const nextPageProgress = Math.min(
+        1,
+        Math.max(0, (p - skillsStart) / skillsSpan),
+      );
+      const projectsProgress = Math.min(
+        1,
+        Math.max(0, (p - projectsStart) / projectsSpan),
+      );
       scrollProgressRef.current = entryProgress;
 
       const exitT = Math.min(1, Math.max(0, entryProgress / 0.45));
@@ -478,15 +517,15 @@ export function HeroRevealStage({
         isScreenActiveRef.current = isShellActive;
         setIsScreenActive(isShellActive);
       }
-      const isExitingToNext = nextPageProgress >= 0.25;
-      const isExitingToProjects = projectsProgress >= 0.25;
+      const isExitingToNext = nextPageProgress >= wipeThreshold;
+      const isExitingToProjects = projectsProgress >= wipeThreshold;
       if (isExitingToProjects !== isSkillsExitingRef.current) {
         isSkillsExitingRef.current = isExitingToProjects;
         setIsSkillsExiting(isExitingToProjects);
       }
 
-      const activeStart = 0.38 * 0.85;
-      const depthSpan = Math.max(0.01, 0.56 - activeStart);
+      const activeStart = entrySpan * 0.85;
+      const depthSpan = Math.max(0.01, skillsStart - activeStart);
       const depthProgress = isShellActive
         ? Math.min(1, Math.max(0, (p - activeStart) / depthSpan))
         : 0;

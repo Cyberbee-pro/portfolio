@@ -99,6 +99,7 @@ export function SkillsSection({
   const stageRef = useRef<HTMLDivElement>(null);
   const revealTlRef = useRef<Timeline | null>(null);
   const hasEnteredRef = useRef(false);
+  const hasCompletedRevealRef = useRef(false);
   const [rainFinished, setRainFinished] = useState(false);
   const [prevActive, setPrevActive] = useState(isActive);
   const [prevExiting, setPrevExiting] = useState(isExiting);
@@ -180,6 +181,7 @@ export function SkillsSection({
 
     if (reduced) {
       hasEnteredRef.current = effectiveActive;
+      hasCompletedRevealRef.current = effectiveActive;
       setRevealed(effectiveActive);
       clearInline();
       return;
@@ -187,6 +189,7 @@ export function SkillsSection({
 
     if (!isActive) {
       hasEnteredRef.current = false;
+      hasCompletedRevealRef.current = false;
       setRevealed(false);
       clearInline();
       stageEl.scrollTop = 0;
@@ -196,6 +199,7 @@ export function SkillsSection({
     if (isExiting) {
       const wasEntered = hasEnteredRef.current;
       hasEnteredRef.current = false;
+      hasCompletedRevealRef.current = false;
       if (!wasEntered) {
         setRevealed(false);
         clearInline();
@@ -210,7 +214,7 @@ export function SkillsSection({
         readCssFloat(styles, "--ease-mechanical-p4", 1),
       );
       const enterY = readCssFloat(styles, "--skill-enter-y", 20);
-      const exitMs = Math.round(readCssFloat(styles, "--skill-enter-ms", 240) * 0.55);
+      const exitMs = Math.round(readCssFloat(styles, "--skill-enter-ms", 200) * 0.55);
 
       const tl = createTimeline({
         defaults: { ease },
@@ -241,13 +245,21 @@ export function SkillsSection({
 
     if (!rainFinished) {
       hasEnteredRef.current = false;
+      hasCompletedRevealRef.current = false;
       setRevealed(false);
       clearInline();
       return;
     }
 
-    if (hasEnteredRef.current) return;
+    if (hasEnteredRef.current) {
+      if (hasCompletedRevealRef.current) {
+        setRevealed(true);
+        clearInline();
+      }
+      return;
+    }
     hasEnteredRef.current = true;
+    hasCompletedRevealRef.current = false;
 
     const styles = getComputedStyle(document.documentElement);
     const ease = cubicBezier(
@@ -257,12 +269,12 @@ export function SkillsSection({
       readCssFloat(styles, "--ease-mechanical-p4", 1),
     );
     const enterY = readCssFloat(styles, "--skill-enter-y", 20);
-    const enterMs = readCssFloat(styles, "--skill-enter-ms", 240);
-    const staggerMs = readCssFloat(styles, "--skill-stagger-ms", 20);
+    const enterMs = readCssFloat(styles, "--skill-enter-ms", 200);
+    const staggerMs = readCssFloat(styles, "--skill-stagger-ms", 15);
     const postRainDelayMs = readCssDurationMs(
       styles,
       "--skills-post-rain-delay-ms",
-      30,
+      20,
     );
 
     setRevealed(false);
@@ -270,6 +282,7 @@ export function SkillsSection({
       defaults: { ease },
       onComplete: () => {
         if (!hasEnteredRef.current) return;
+        hasCompletedRevealRef.current = true;
         setRevealed(true);
         clearInline();
       },
@@ -293,6 +306,9 @@ export function SkillsSection({
     revealTlRef.current = tl;
 
     return () => {
+      if (!hasCompletedRevealRef.current) {
+        hasEnteredRef.current = false;
+      }
       revealTlRef.current?.cancel();
       revealTlRef.current = null;
     };
