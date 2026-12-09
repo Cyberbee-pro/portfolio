@@ -9,17 +9,67 @@ export interface PublicSkill {
   weight: number;
 }
 
+export interface ProjectContributor {
+  id: string;
+  name: string;
+  role: string;
+  avatarUrl: string | null;
+  url: string | null;
+}
+
+export interface ProjectSocialLink {
+  label: string;
+  url: string;
+}
+
+export interface Project3DHotspot {
+  id: string;
+  label: string;
+  spec: string;
+  x?: number;
+  y?: number;
+  z?: number;
+}
+
+export interface Project3DAsset {
+  url: string | null;
+  frames: string[];
+  hotspots: Project3DHotspot[];
+}
+
+export interface ProjectGalleryEntry {
+  image: string;
+  title: string;
+  caption?: string;
+  href?: string;
+}
+
 export interface ProjectItem {
   id: string;
-  slug: string | null;
+  slug: string;
   title: string;
   description: string;
+  category: string | null;
   tags: string[];
-  liveUrl: string | null;
-  repoUrl: string | null;
-  imageUrl: string | null;
+  skills: string[];
+  status: string | null;
   featured: boolean;
   order: number;
+  startDate: string | null;
+  endDate: string | null;
+  creator: ProjectContributor | null;
+  forkedFrom: { name: string; url: string | null } | null;
+  deployedLink: string | null;
+  github: string | null;
+  liveUrl: string | null;
+  repoUrl: string | null;
+  coverImage: string | null;
+  imageUrl: string | null;
+  video: { url: string; poster: string | null } | null;
+  model3d: Project3DAsset | null;
+  gallery: ProjectGalleryEntry[];
+  socials: ProjectSocialLink[];
+  contributors: ProjectContributor[];
 }
 
 export interface PublicSiteConfig {
@@ -43,41 +93,53 @@ export type PublicSiteConfigResult =
   | { ok: true; config: PublicSiteConfig }
   | { ok: false; reason: ConfigFailureReason };
 
+export type PublicProjectBySlugResult =
+  | { ok: true; project: ProjectItem; config: PublicSiteConfig }
+  | { ok: false; reason: ConfigFailureReason | "not_found" };
+
 /**
  * Normalizes TRUTH_SOURCE into a verified GET /api/v1/{resource} endpoint URL.
  * Returns null when unset or not a valid http/https origin.
  */
 function resolveApiEndpoint(
   rawTruthSource: string | undefined,
-  resource: "config" | "skills" | "projects"
-): { endpoint: string | null; reason?: "missing_truth_source" | "invalid_truth_source" } {
+  resource: "config" | "skills" | "projects",
+): {
+  endpoint: string | null;
+  origin: string | null;
+  reason?: "missing_truth_source" | "invalid_truth_source";
+} {
   const trimmed = rawTruthSource?.trim();
   if (!trimmed) {
-    return { endpoint: null, reason: "missing_truth_source" };
+    return { endpoint: null, origin: null, reason: "missing_truth_source" };
   }
 
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { endpoint: null, reason: "invalid_truth_source" };
+      return { endpoint: null, origin: null, reason: "invalid_truth_source" };
     }
 
+    const origin = parsed.origin;
     const cleanPath = parsed.pathname.replace(/\/+$/, "");
     if (
       cleanPath.endsWith("/api/v1/config") ||
       cleanPath.endsWith("/api/v1/skills") ||
       cleanPath.endsWith("/api/v1/projects")
     ) {
-      parsed.pathname = cleanPath.replace(/\/(config|skills|projects)$/, `/${resource}`);
+      parsed.pathname = cleanPath.replace(
+        /\/(config|skills|projects)$/,
+        `/${resource}`,
+      );
     } else if (cleanPath.endsWith("/api/v1")) {
       parsed.pathname = `${cleanPath}/${resource}`;
     } else {
       parsed.pathname = `${cleanPath}/api/v1/${resource}`;
     }
 
-    return { endpoint: parsed.toString() };
+    return { endpoint: parsed.toString(), origin };
   } catch {
-    return { endpoint: null, reason: "invalid_truth_source" };
+    return { endpoint: null, origin: null, reason: "invalid_truth_source" };
   }
 }
 
@@ -89,9 +151,40 @@ function asNonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function asSafeHttpUrl(value: unknown): string | null {
-  const raw = asNonEmptyString(value);
+function slugifyText(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function asSafeHttpUrl(
+  value: unknown,
+  apiOrigin?: string | null,
+): string | null {
+  const raw =
+    asNonEmptyString(value) ??
+    (typeof value === "object" && value !== null
+      ? (asNonEmptyString((value as Record<string, unknown>).url) ??
+        asNonEmptyString((value as Record<string, unknown>).src) ??
+        asNonEmptyString((value as Record<string, unknown>).secure_url) ??
+        asNonEmptyString((value as Record<string, unknown>).href))
+      : null);
   if (!raw) return null;
+
+  if (raw.startsWith("/")) {
+    if (raw.startsWith("/assets/")) return raw;
+    if (apiOrigin) {
+      try {
+        return new URL(raw, apiOrigin).toString();
+      } catch {
+        return null;
+      }
+    }
+    return raw;
+  }
+
   try {
     const parsed = new URL(raw);
     return parsed.protocol === "http:" || parsed.protocol === "https:"
@@ -118,7 +211,370 @@ function asStringArray(value: unknown): string[] {
     .filter((item) => item.length > 0);
 }
 
-function parseProjectEntries(value: unknown): ProjectItem[] {
+function parseDateValue(value: unknown): string | null {
+  if (typeof value === "string") {
+    return asNonEmptyString(value);
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function parseContributor(
+  value: unknown,
+  fallbackId: string,
+  defaultRole: string,
+  apiOrigin?: string | null,
+): ProjectContributor | null {
+  if (typeof value === "string") {
+    const name = asNonEmptyString(value);
+    if (!name) return null;
+    return {
+      id: fallbackId,
+      name,
+      role: defaultRole,
+      avatarUrl: null,
+      url: null,
+    };
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const obj = value as Record<string, unknown>;
+  const name =
+    asNonEmptyString(obj.name) ??
+    asNonEmptyString(obj.username) ??
+    asNonEmptyString(obj.handle);
+  if (!name) return null;
+  const role =
+    asNonEmptyString(obj.role) ??
+    asNonEmptyString(obj.designation) ??
+    asNonEmptyString(obj.title) ??
+    defaultRole;
+  const avatarUrl =
+    asSafeHttpUrl(obj.avatarUrl, apiOrigin) ??
+    asSafeHttpUrl(obj.avatar, apiOrigin) ??
+    asSafeHttpUrl(obj.image, apiOrigin) ??
+    asSafeHttpUrl(obj.imageUrl, apiOrigin);
+  const url =
+    asSafeHttpUrl(obj.url, apiOrigin) ??
+    asSafeHttpUrl(obj.href, apiOrigin) ??
+    asSafeHttpUrl(obj.github, apiOrigin) ??
+    asSafeHttpUrl(obj.profileUrl, apiOrigin);
+  return {
+    id:
+      asNonEmptyString(obj.id) ??
+      asNonEmptyString(obj._id) ??
+      `${fallbackId}-${slugifyText(name) || "member"}`,
+    name,
+    role,
+    avatarUrl,
+    url,
+  };
+}
+
+function parseContributors(
+  value: unknown,
+  apiOrigin?: string | null,
+): ProjectContributor[] {
+  if (!Array.isArray(value)) return [];
+  const list: ProjectContributor[] = [];
+  value.forEach((entry, index) => {
+    const parsed = parseContributor(
+      entry,
+      `contributor-${index}`,
+      "Contributor",
+      apiOrigin,
+    );
+    if (parsed) list.push(parsed);
+  });
+  return list;
+}
+
+function parseSocials(
+  value: unknown,
+  apiOrigin?: string | null,
+): ProjectSocialLink[] {
+  if (Array.isArray(value)) {
+    const out: ProjectSocialLink[] = [];
+    value.forEach((entry) => {
+      if (typeof entry !== "object" || entry === null) return;
+      const obj = entry as Record<string, unknown>;
+      const url =
+        asSafeHttpUrl(obj.url, apiOrigin) ??
+        asSafeHttpUrl(obj.href, apiOrigin) ??
+        asSafeHttpUrl(obj.link, apiOrigin);
+      if (!url) return;
+      const label =
+        asNonEmptyString(obj.label) ??
+        asNonEmptyString(obj.platform) ??
+        asNonEmptyString(obj.name) ??
+        "Link";
+      out.push({ label, url });
+    });
+    return out;
+  }
+  if (typeof value === "object" && value !== null) {
+    const out: ProjectSocialLink[] = [];
+    for (const [key, rawUrl] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      const url = asSafeHttpUrl(rawUrl, apiOrigin);
+      if (url) {
+        out.push({
+          label: key.charAt(0).toUpperCase() + key.slice(1),
+          url,
+        });
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+function parseForkedFrom(
+  value: unknown,
+  apiOrigin?: string | null,
+): { name: string; url: string | null } | null {
+  if (typeof value === "string") {
+    const name = asNonEmptyString(value);
+    return name ? { name, url: null } : null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const obj = value as Record<string, unknown>;
+  const name =
+    asNonEmptyString(obj.name) ??
+    asNonEmptyString(obj.title) ??
+    asNonEmptyString(obj.repo);
+  const url =
+    asSafeHttpUrl(obj.url, apiOrigin) ??
+    asSafeHttpUrl(obj.link, apiOrigin) ??
+    asSafeHttpUrl(obj.href, apiOrigin);
+  if (!name && !url) return null;
+  return { name: name ?? url ?? "Upstream", url };
+}
+
+function parseVideoAsset(
+  value: unknown,
+  fallbackPoster: string | null,
+  apiOrigin?: string | null,
+): { url: string; poster: string | null } | null {
+  const directUrl = asSafeHttpUrl(value, apiOrigin);
+  if (!directUrl) return null;
+  const poster =
+    typeof value === "object" && value !== null
+      ? (asSafeHttpUrl((value as Record<string, unknown>).poster, apiOrigin) ??
+        asSafeHttpUrl(
+          (value as Record<string, unknown>).thumbnail,
+          apiOrigin,
+        ) ??
+        fallbackPoster)
+      : fallbackPoster;
+  return { url: directUrl, poster };
+}
+
+function parse3DAsset(
+  value: unknown,
+  apiOrigin?: string | null,
+): Project3DAsset | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    const url = asSafeHttpUrl(value, apiOrigin);
+    return url ? { url, frames: [], hotspots: [] } : null;
+  }
+  if (Array.isArray(value)) {
+    const frames = value
+      .map((entry) => asSafeHttpUrl(entry, apiOrigin))
+      .filter((entry): entry is string => entry !== null);
+    return frames.length > 0 ? { url: null, frames, hotspots: [] } : null;
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const url =
+      asSafeHttpUrl(obj.url, apiOrigin) ??
+      asSafeHttpUrl(obj.model, apiOrigin) ??
+      asSafeHttpUrl(obj.modelUrl, apiOrigin) ??
+      asSafeHttpUrl(obj.glb, apiOrigin) ??
+      asSafeHttpUrl(obj.src, apiOrigin);
+    const framesRaw = Array.isArray(obj.frames) ? obj.frames : [];
+    const frames = framesRaw
+      .map((entry) => asSafeHttpUrl(entry, apiOrigin))
+      .filter((entry): entry is string => entry !== null);
+    const hotspotsRaw = Array.isArray(obj.hotspots) ? obj.hotspots : [];
+    const hotspots: Project3DHotspot[] = [];
+    hotspotsRaw.forEach((entry, index) => {
+      if (typeof entry !== "object" || entry === null) return;
+      const h = entry as Record<string, unknown>;
+      const label = asNonEmptyString(h.label) ?? asNonEmptyString(h.title);
+      const spec =
+        asNonEmptyString(h.spec) ?? asNonEmptyString(h.description) ?? "";
+      if (!label) return;
+      hotspots.push({
+        id: asNonEmptyString(h.id) ?? `hotspot-${index + 1}`,
+        label,
+        spec,
+        x: typeof h.x === "number" && Number.isFinite(h.x) ? h.x : undefined,
+        y: typeof h.y === "number" && Number.isFinite(h.y) ? h.y : undefined,
+        z: typeof h.z === "number" && Number.isFinite(h.z) ? h.z : undefined,
+      });
+    });
+    if (!url && frames.length === 0) return null;
+    return { url, frames, hotspots };
+  }
+  return null;
+}
+
+function parseGalleryEntries(
+  value: unknown,
+  fallbackTitle: string,
+  apiOrigin?: string | null,
+): ProjectGalleryEntry[] {
+  if (!Array.isArray(value)) return [];
+  const items: ProjectGalleryEntry[] = [];
+  value.forEach((entry, index) => {
+    if (typeof entry === "string") {
+      const image = asSafeHttpUrl(entry, apiOrigin);
+      if (image) {
+        items.push({
+          image,
+          title: `${fallbackTitle} #${String(index + 1).padStart(2, "0")}`,
+        });
+      }
+      return;
+    }
+    if (typeof entry !== "object" || entry === null) return;
+    const obj = entry as Record<string, unknown>;
+    const image =
+      asSafeHttpUrl(obj.image, apiOrigin) ??
+      asSafeHttpUrl(obj.url, apiOrigin) ??
+      asSafeHttpUrl(obj.src, apiOrigin) ??
+      asSafeHttpUrl(obj.imageUrl, apiOrigin);
+    if (!image) return;
+    const title =
+      asNonEmptyString(obj.title) ??
+      asNonEmptyString(obj.label) ??
+      asNonEmptyString(obj.alt) ??
+      `${fallbackTitle} #${String(index + 1).padStart(2, "0")}`;
+    const caption =
+      asNonEmptyString(obj.caption) ?? asNonEmptyString(obj.description);
+    const href = asSafeHttpUrl(obj.href, apiOrigin) ?? asSafeHttpUrl(obj.link, apiOrigin);
+    items.push({
+      image,
+      title,
+      caption: caption ?? undefined,
+      href: href ?? undefined,
+    });
+  });
+  return items;
+}
+
+function parseSingleProject(
+  entry: unknown,
+  index: number,
+  apiOrigin?: string | null,
+): ProjectItem | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const item = entry as Record<string, unknown>;
+  const title = asNonEmptyString(item.title) ?? asNonEmptyString(item.name);
+  if (!title) return null;
+
+  const id =
+    asNonEmptyString(item._id) ??
+    asNonEmptyString(item.id) ??
+    asNonEmptyString(item.slug) ??
+    `${slugifyText(title) || "project"}-${index}`;
+  const slug =
+    asNonEmptyString(item.slug) ?? slugifyText(title) ?? id;
+  const description =
+    asNonEmptyString(item.description) ??
+    asNonEmptyString(item.summary) ??
+    asNonEmptyString(item.subtitle) ??
+    "";
+  const category =
+    asNonEmptyString(item.category) ?? asNonEmptyString(item.type);
+  const tags = asStringArray(
+    item.tags ?? item.technologies ?? item.techStack ?? item.stack,
+  );
+  const skills = asStringArray(item.skills);
+  const status = asNonEmptyString(item.status);
+  const startDate = parseDateValue(item.startDate ?? item.startedAt);
+  const endDate = parseDateValue(item.endDate ?? item.endedAt ?? item.completedAt);
+
+  const deployedLink =
+    asSafeHttpUrl(item.deployedLink, apiOrigin) ??
+    asSafeHttpUrl(item.liveUrl, apiOrigin) ??
+    asSafeHttpUrl(item.demoUrl, apiOrigin) ??
+    asSafeHttpUrl(item.url, apiOrigin) ??
+    asSafeHttpUrl(item.homepageUrl, apiOrigin);
+  const github =
+    asSafeHttpUrl(item.github, apiOrigin) ??
+    asSafeHttpUrl(item.repoUrl, apiOrigin) ??
+    asSafeHttpUrl(item.githubUrl, apiOrigin) ??
+    asSafeHttpUrl(item.sourceUrl, apiOrigin) ??
+    asSafeHttpUrl(item.repositoryUrl, apiOrigin);
+  const coverImage =
+    asSafeHttpUrl(item.coverImage, apiOrigin) ??
+    asSafeHttpUrl(item.imageUrl, apiOrigin) ??
+    asSafeHttpUrl(item.thumbnailUrl, apiOrigin) ??
+    asSafeHttpUrl(item.coverUrl, apiOrigin) ??
+    asSafeHttpUrl(item.previewUrl, apiOrigin);
+
+  const creator = parseContributor(
+    item.creator ?? item.host ?? item.author,
+    `${id}-creator`,
+    item.host ? "Host" : "Creator",
+    apiOrigin,
+  );
+  const forkedFrom = parseForkedFrom(item.forkedFrom, apiOrigin);
+  const socials = parseSocials(item.socials, apiOrigin);
+  const contributors = parseContributors(item.contributors, apiOrigin);
+  const video = parseVideoAsset(item.video, coverImage, apiOrigin);
+  const model3d = parse3DAsset(
+    item.model3d ?? item["3d"] ?? item.modelUrl ?? item.threeD,
+    apiOrigin,
+  );
+  const gallery = parseGalleryEntries(item.gallery, title, apiOrigin);
+
+  const featured = item.featured === true;
+  const order =
+    typeof item.order === "number" && Number.isFinite(item.order)
+      ? item.order
+      : typeof item.weight === "number" && Number.isFinite(item.weight)
+        ? -item.weight
+        : index;
+
+  return {
+    id,
+    slug,
+    title,
+    description,
+    category,
+    tags,
+    skills,
+    status,
+    featured,
+    order,
+    startDate,
+    endDate,
+    creator,
+    forkedFrom,
+    deployedLink,
+    github,
+    liveUrl: deployedLink,
+    repoUrl: github,
+    coverImage,
+    imageUrl: coverImage,
+    video,
+    model3d,
+    gallery,
+    socials,
+    contributors,
+  };
+}
+
+function parseProjectEntries(
+  value: unknown,
+  apiOrigin?: string | null,
+): ProjectItem[] {
   const list = Array.isArray(value)
     ? value
     : typeof value === "object" && value !== null
@@ -131,60 +587,8 @@ function parseProjectEntries(value: unknown): ProjectItem[] {
 
   const parsed: ProjectItem[] = [];
   list.forEach((entry, index) => {
-    if (typeof entry !== "object" || entry === null) return;
-    const item = entry as Record<string, unknown>;
-    const title = asNonEmptyString(item.title) ?? asNonEmptyString(item.name);
-    if (!title) return;
-
-    const slug = asNonEmptyString(item.slug);
-    const id =
-      asNonEmptyString(item._id) ??
-      asNonEmptyString(item.id) ??
-      slug ??
-      `${title}-${index}`;
-    const description =
-      asNonEmptyString(item.description) ??
-      asNonEmptyString(item.summary) ??
-      asNonEmptyString(item.subtitle) ??
-      "";
-    const tags = asStringArray(
-      item.tags ?? item.techStack ?? item.stack ?? item.skills ?? item.technologies
-    );
-    const liveUrl =
-      asSafeHttpUrl(item.liveUrl) ??
-      asSafeHttpUrl(item.demoUrl) ??
-      asSafeHttpUrl(item.url) ??
-      asSafeHttpUrl(item.homepageUrl);
-    const repoUrl =
-      asSafeHttpUrl(item.repoUrl) ??
-      asSafeHttpUrl(item.githubUrl) ??
-      asSafeHttpUrl(item.sourceUrl) ??
-      asSafeHttpUrl(item.repositoryUrl);
-    const imageUrl =
-      asSafeHttpUrl(item.imageUrl) ??
-      asSafeHttpUrl(item.thumbnailUrl) ??
-      asSafeHttpUrl(item.coverUrl) ??
-      asSafeHttpUrl(item.previewUrl);
-    const featured = item.featured === true;
-    const order =
-      typeof item.order === "number" && Number.isFinite(item.order)
-        ? item.order
-        : typeof item.weight === "number" && Number.isFinite(item.weight)
-          ? -item.weight
-          : index;
-
-    parsed.push({
-      id,
-      slug,
-      title,
-      description,
-      tags,
-      liveUrl,
-      repoUrl,
-      imageUrl,
-      featured,
-      order,
-    });
+    const project = parseSingleProject(entry, index, apiOrigin);
+    if (project) parsed.push(project);
   });
 
   parsed.sort((a, b) => {
@@ -320,9 +724,9 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
         statusMessage,
         bio,
         bioSummary: asNonEmptyString(data.bioSummary) ?? "",
-        pfpUrl: asNonEmptyString(data.pfpUrl),
-        resumeUrl: asNonEmptyString(data.resumeUrl),
-        projects: parseProjectEntries(data.projects),
+        pfpUrl: asSafeHttpUrl(data.pfpUrl, resolved.origin),
+        resumeUrl: asSafeHttpUrl(data.resumeUrl, resolved.origin),
+        projects: parseProjectEntries(data.projects, resolved.origin),
       },
     };
   } catch {
@@ -332,7 +736,7 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
 
 async function fetchTruthResource<T>(
   resource: "skills" | "projects",
-  parser: (data: unknown) => T[]
+  parser: (data: unknown, origin: string | null) => T[],
 ): Promise<T[]> {
   if (typeof window !== "undefined") {
     throw new Error(`getPublic${resource} must only run on the server`);
@@ -370,7 +774,7 @@ async function fetchTruthResource<T>(
       return [];
     }
 
-    return parser(payload.data);
+    return parser(payload.data, resolved.origin);
   } catch {
     return [];
   }
@@ -381,7 +785,7 @@ async function fetchTruthResource<T>(
  * Returns [] if unpopulated or unavailable so no hardcoded fallback skills leak.
  */
 export async function getPublicSkills(): Promise<PublicSkill[]> {
-  return fetchTruthResource("skills", parseSkillEntries);
+  return fetchTruthResource("skills", (data) => parseSkillEntries(data));
 }
 
 /**
@@ -389,5 +793,81 @@ export async function getPublicSkills(): Promise<PublicSkill[]> {
  * Returns [] when empty or unavailable so zero placeholder projects are invented.
  */
 export async function getPublicProjects(): Promise<ProjectItem[]> {
-  return fetchTruthResource("projects", parseProjectEntries);
+  return fetchTruthResource("projects", (data, origin) =>
+    parseProjectEntries(data, origin),
+  );
+}
+
+/**
+ * Reads a single project by slug or id from TRUTH_SOURCE while enforcing
+ * fail-closed site configuration checks.
+ */
+export async function getPublicProjectBySlug(
+  rawSlug: string,
+): Promise<PublicProjectBySlugResult> {
+  if (typeof window !== "undefined") {
+    throw new Error("getPublicProjectBySlug must only run on the server");
+  }
+
+  const slug = decodeURIComponent(rawSlug).trim();
+  if (!slug) {
+    return { ok: false, reason: "not_found" };
+  }
+
+  const [configResult, projectsList] = await Promise.all([
+    getPublicSiteConfig(),
+    getPublicProjects(),
+  ]);
+
+  if (!configResult.ok) {
+    return { ok: false, reason: configResult.reason };
+  }
+
+  const resolved = resolveApiEndpoint(process.env.TRUTH_SOURCE, "projects");
+  if (resolved.endpoint) {
+    try {
+      const detailUrl = `${resolved.endpoint.replace(/\/+$/, "")}/${encodeURIComponent(slug)}`;
+      const detailRes = await fetch(detailUrl, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(3500),
+      });
+      if (detailRes.ok) {
+        const detailJson: unknown = await detailRes.json();
+        if (
+          typeof detailJson === "object" &&
+          detailJson !== null &&
+          "success" in detailJson &&
+          detailJson.success === true &&
+          "data" in detailJson
+        ) {
+          const single = parseSingleProject(
+            detailJson.data,
+            0,
+            resolved.origin,
+          );
+          if (single) {
+            return { ok: true, project: single, config: configResult.config };
+          }
+        }
+      }
+    } catch {
+      // Fall back to already fetched project list below
+    }
+  }
+
+  const candidates =
+    projectsList.length > 0 ? projectsList : (configResult.config.projects ?? []);
+  const matched = candidates.find(
+    (item) =>
+      item.slug.toLowerCase() === slug.toLowerCase() ||
+      item.id.toLowerCase() === slug.toLowerCase(),
+  );
+
+  if (!matched) {
+    return { ok: false, reason: "not_found" };
+  }
+
+  return { ok: true, project: matched, config: configResult.config };
 }

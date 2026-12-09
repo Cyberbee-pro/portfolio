@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { ProjectItem } from "@/lib/about-core";
 import { AsciiAquarium } from "@/components/ui/ascii-aquarium";
 import { readCssFloat } from "@/components/ui/PixelSkillsBanner";
 import { ProjectCard } from "@/components/ui/ProjectCard";
+import { useSideShutter } from "@/components/ui/SideShutterTransition";
 import { cn } from "@/lib/utils";
 
 export interface ProjectsSectionProps {
@@ -16,8 +17,8 @@ export interface ProjectsSectionProps {
 
 /**
  * Post-Skills Page 3 Projects showcase rendered inside `[data-projects-page-shell]`.
- * Uses `<AsciiAquarium />` as the sole background behind black-on-pink print-press
- * `ProjectCard` entries fetched live from `TRUTH_SOURCE`.
+ * Pairs `<AsciiAquarium />` with a balanced black-on-pink `ProjectCard` grid and
+ * staggered exit + horizontal side-shutter navigation into `/projects/[slug]`.
  */
 export function ProjectsSection({
   projects,
@@ -26,7 +27,66 @@ export function ProjectsSection({
 }: ProjectsSectionProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const revealTlRef = useRef<Timeline | null>(null);
+  const exitTlRef = useRef<Timeline | null>(null);
   const hasEnteredRef = useRef(false);
+  const isExitingRef = useRef(false);
+  const { navigateWithShutter, isTransitioning } = useSideShutter();
+
+  const handleSelectProject = useCallback(
+    (project: ProjectItem) => {
+      if (isExitingRef.current || isTransitioning) return;
+      const href = `/projects/${encodeURIComponent(project.slug)}`;
+      const reduced = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      if (reduced || !stageRef.current) {
+        navigateWithShutter(href, "forward");
+        return;
+      }
+
+      isExitingRef.current = true;
+      revealTlRef.current?.cancel();
+      exitTlRef.current?.cancel();
+
+      const targets = [
+        ...stageRef.current.querySelectorAll<HTMLElement>(
+          "[data-project-card], [data-projects-header]",
+        ),
+      ];
+      const styles = getComputedStyle(document.documentElement);
+      const ease = cubicBezier(
+        readCssFloat(styles, "--ease-mechanical-p1", 0.23),
+        readCssFloat(styles, "--ease-mechanical-p2", 1),
+        readCssFloat(styles, "--ease-mechanical-p3", 0.32),
+        readCssFloat(styles, "--ease-mechanical-p4", 1),
+      );
+      const enterY = readCssFloat(styles, "--project-enter-y", 22);
+
+      const exitTl = createTimeline({
+        defaults: { ease },
+        onComplete: () => {
+          navigateWithShutter(href, "forward");
+        },
+      });
+
+      targets.forEach((el, idx) => {
+        el.style.pointerEvents = "none";
+        exitTl.add(
+          el,
+          {
+            translateY: [0, enterY * 0.7],
+            opacity: [1, 0],
+            duration: 150,
+          },
+          idx * 22,
+        );
+      });
+
+      exitTlRef.current = exitTl;
+    },
+    [isTransitioning, navigateWithShutter],
+  );
 
   useEffect(() => {
     const stageEl = stageRef.current;
@@ -57,6 +117,9 @@ export function ProjectsSection({
 
     revealTlRef.current?.cancel();
     revealTlRef.current = null;
+    exitTlRef.current?.cancel();
+    exitTlRef.current = null;
+    isExitingRef.current = false;
 
     if (reduced) {
       hasEnteredRef.current = isActive;
@@ -117,8 +180,17 @@ export function ProjectsSection({
     return () => {
       revealTlRef.current?.cancel();
       revealTlRef.current = null;
+      exitTlRef.current?.cancel();
+      exitTlRef.current = null;
     };
   }, [isActive, projects]);
+
+  const gridColumnsClass =
+    projects.length <= 1
+      ? "grid-cols-1 max-w-2xl"
+      : projects.length === 2
+        ? "grid-cols-1 md:grid-cols-2 max-w-5xl"
+        : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3";
 
   return (
     <div className={cn("relative h-full w-full overflow-hidden", className)}>
@@ -167,10 +239,20 @@ export function ProjectsSection({
                 </div>
               </div>
             ) : (
-              <ul className="grid grid-cols-1 gap-[var(--projects-cards-gap)] md:grid-cols-2 lg:grid-cols-3">
+              <ul
+                data-projects-grid
+                className={cn(
+                  "grid w-full gap-[var(--projects-cards-gap)]",
+                  gridColumnsClass,
+                )}
+              >
                 {projects.map((project, index) => (
                   <li key={project.id} className="flex">
-                    <ProjectCard project={project} index={index} />
+                    <ProjectCard
+                      project={project}
+                      index={index}
+                      onSelect={handleSelectProject}
+                    />
                   </li>
                 ))}
               </ul>

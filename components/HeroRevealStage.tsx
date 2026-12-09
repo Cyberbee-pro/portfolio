@@ -745,7 +745,7 @@ export function HeroRevealStage({
                     data-hero-black-layer
                     className="hero-card-black"
                   >
-                    <h1 className="font-pixel text-[length:var(--title-size)] font-medium leading-[1.1] tracking-[-0.02em] text-[var(--ink-primary)]">
+                    <h1 className="font-pixel text-[length:var(--hero-title-size)] font-medium leading-[1.1] tracking-[-0.02em] text-[var(--ink-primary)]">
                       <span className="block">Hi</span>
                       <span className="block">I&apos;m {siteConfig.name}</span>
                     </h1>
