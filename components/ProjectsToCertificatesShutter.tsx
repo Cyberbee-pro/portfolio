@@ -59,17 +59,14 @@ export function ProjectsToCertificatesShutter({
       readCssDurationMs(styles, "--page-wipe-ms", 380);
     const thresholdRatio = Math.min(
       0.25,
-      Math.max(0.01, readCssFloat(styles, "--cert-shutter-threshold", 0.08)),
+      Math.max(0.002, readCssFloat(styles, "--cert-shutter-threshold", 0.005)),
     );
 
     const getDownThresholdPx = () =>
-      Math.max(40, Math.round(Math.max(1, window.innerHeight) * thresholdRatio));
+      Math.max(4, Math.round(Math.max(1, window.innerHeight) * thresholdRatio));
 
     const getUpThresholdPx = () =>
-      Math.max(
-        24,
-        Math.round(Math.max(1, window.innerHeight) * thresholdRatio * 0.6),
-      );
+      Math.max(8, Math.round(Math.max(1, window.innerHeight) * 0.01));
 
     const getRunwayPageTop = () =>
       Math.max(

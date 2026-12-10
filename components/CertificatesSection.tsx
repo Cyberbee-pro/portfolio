@@ -299,7 +299,7 @@ export function CertificatesSection({
     >
       <GridPulse skipIntro paused={!isInView || !isBoundaryRevealed} />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-[var(--projects-section-max-w)] flex-col justify-center gap-[var(--projects-grid-gap)] px-[var(--stage-inset)] pt-[calc(var(--frame-pad)*1.4)] pb-[var(--frame-pad)]">
+      <div className="relative z-10 mx-auto flex w-full max-w-[var(--projects-section-max-w)] flex-col justify-center gap-[var(--projects-grid-gap)] px-[var(--stage-inset)] pt-[var(--projects-stage-pad-top)] pb-[var(--projects-stage-pad-bottom)]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <SkillLabel
             as="button"

@@ -109,14 +109,14 @@
   --glyph-cell: 15;
 
   /* Scroll runway (Page 1 CRT entry -> Page 2 Skills -> Page 3 Projects) */
-  --scroll-runway-height: 460dvh;
-  --hero-entry-span: 0.36;
-  --hero-bio-swap-start: 0.38;
-  --hero-bio-swap-span: 0.13;
-  --skills-runway-start: 0.53;
-  --skills-runway-span: 0.11;
-  --projects-runway-start: 0.69;
-  --projects-runway-span: 0.12;
+  --scroll-runway-height: 560dvh;
+  --hero-entry-span: 0.28;
+  --hero-bio-swap-start: 0.295;
+  --hero-bio-swap-span: 0.105;
+  --skills-runway-start: 0.415;
+  --skills-runway-span: 0.085;
+  --projects-runway-start: 0.54;
+  --projects-runway-span: 0.10;
   --stage-wipe-threshold: 0.25;
 
   /* Bottom-to-top dual-layer page wipe & section shell tokens */
@@ -129,7 +129,7 @@
   --projects-page-z: 40;
   --cert-shutter-z: 45;
   --cert-page-z: 50;
-  --cert-shutter-threshold: 0.08;
+  --cert-shutter-threshold: 0.005;
 
   /* PixelSkillsBanner pastel-neon mosaic header tokens */
   --pixel-banner-height: 13.5rem;
@@ -218,14 +218,15 @@
   --projects-header-gap: 1.25rem;
   --projects-cards-gap: 1.5rem;
   --projects-stage-pad-top: 2rem;
-  --projects-stage-pad-bottom: 3rem;
-  --projects-scroll-buffer: 5rem;
+  --projects-stage-pad-bottom: 2.5rem;
   --projects-heading-size: calc(var(--skill-category-size) * var(--type-ratio-phi));
   --certificates-heading-size: clamp(1.5rem, 6.2vw, var(--projects-heading-size));
-  --project-title-size: calc(1rem * var(--type-ratio-phi));
+  --project-title-size: calc(var(--skill-category-size));
   --project-body-size: 0.9375rem;
   --project-meta-size: 0.75rem;
   --project-card-pad: 1rem;
+  --project-card-gap: 0.875rem;
+  --project-card-media-max-h: 7.25rem;
   --project-shadow-x: calc(var(--shadow-offset-x) * 0.55);
   --project-shadow-y: calc(var(--shadow-offset-y) * 0.55);
   --project-enter-y: 22;
@@ -718,13 +719,30 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 }
 
 .projects-stage {
-  position: relative;
-  height: 100%;
+  position: sticky;
+  top: 0;
+  height: 100svh;
   width: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior-y: auto;
+  overflow: hidden;
   background-color: transparent;
+}
+
+@media (max-width: 767px) {
+  [data-projects-section] {
+    --projects-grid-gap: 0.75rem;
+    --projects-cards-gap: 0.75rem;
+    --projects-stage-pad-top: 1rem;
+    --projects-stage-pad-bottom: 1.25rem;
+    --projects-heading-size: clamp(1.375rem, 6vw, calc(var(--skill-category-size) * var(--type-ratio-phi)));
+    --project-card-pad: 0.75rem;
+    --project-card-gap: 0.4375rem;
+    --project-title-size: 1.25rem;
+    --project-body-size: 0.875rem;
+  }
+
+  [data-projects-section] .project-card-media img {
+    max-height: var(--project-card-media-max-h);
+  }
 }
 
 .project-detail-pane {
@@ -873,7 +891,7 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 0.875rem;
+  gap: var(--project-card-gap);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sharp);
@@ -1388,8 +1406,11 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
     min-height: 0 !important;
   }
 
-  .projects-scroll-buffer {
-    display: none !important;
+  .projects-stage {
+    position: static !important;
+    height: auto !important;
+    min-height: 100svh;
+    overflow: visible !important;
   }
 
   .cert-boundary-shell,

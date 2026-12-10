@@ -258,7 +258,7 @@ export function ProjectsSection({
         data-projects-section
         className="projects-stage relative z-10"
       >
-        <div className="relative z-10 mx-auto flex min-h-full w-full max-w-[var(--projects-section-max-w)] flex-col justify-center gap-[var(--projects-grid-gap)] px-[var(--stage-inset)] pt-[var(--projects-stage-pad-top)] pb-[var(--projects-stage-pad-bottom)]">
+        <div className="relative z-10 mx-auto flex h-full w-full max-w-[var(--projects-section-max-w)] flex-col justify-center gap-[var(--projects-grid-gap)] px-[var(--stage-inset)] pt-[var(--projects-stage-pad-top)] pb-[var(--projects-stage-pad-bottom)]">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <button
               type="button"
@@ -329,10 +329,6 @@ export function ProjectsSection({
             </ul>
           )}
         </div>
-        <div
-          aria-hidden="true"
-          className="projects-scroll-buffer h-[var(--projects-scroll-buffer)] w-full shrink-0"
-        />
       </div>
     </div>
   );
