@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import type { ProjectItem, ProjectSocialLink } from "@/lib/about-core";
+import { AccentLinkButton } from "@/components/ui/AccentLinkButton";
 import { AnimatedTooltip } from "@/components/ui/animated-tooltip";
 import { ArcGallery } from "@/components/ui/arc-gallery";
 import { AsciiDitherMedia } from "@/components/ui/background-ascii-dither";
@@ -438,53 +439,41 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
             {(project.deployedLink ||
               project.github ||
               project.socials.length > 0) && (
-              <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-5">
+              <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-5">
                 {project.deployedLink && (
-                  <a
+                  <AccentLinkButton
                     href={project.deployedLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-project-deploy-link
-                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-4 py-2 font-mono text-xs font-medium text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
                     <span>Open Deployment</span>
-                    <span aria-hidden="true" className="leading-none">
-                      ↗
-                    </span>
-                  </a>
+                  </AccentLinkButton>
                 )}
 
                 {project.github && (
-                  <a
+                  <AccentLinkButton
                     href={project.github}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-project-github-link
-                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
                     <GithubIcon size={16} aria-hidden="true" className="shrink-0" />
                     <span>Github</span>
-                    <span aria-hidden="true" className="leading-none">
-                      ↗
-                    </span>
-                  </a>
+                  </AccentLinkButton>
                 )}
 
                 {project.socials.map((social) => (
-                  <a
+                  <AccentLinkButton
                     key={`${social.label}-${social.url}`}
                     href={social.url}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-project-social-link
-                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[var(--text-primary)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
                     {renderSocialBrandIcon(social)}
                     <span>{social.label}</span>
-                    <span aria-hidden="true" className="leading-none">
-                      ↗
-                    </span>
-                  </a>
+                  </AccentLinkButton>
                 ))}
               </div>
             )}

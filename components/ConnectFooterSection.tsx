@@ -10,6 +10,7 @@ import {
   submitContactMessage,
   type ContactFieldErrors,
 } from "@/lib/contact";
+import { AccentLinkButton } from "@/components/ui/AccentLinkButton";
 import { GridPulse } from "@/components/ui/grid-pulse";
 import { readCssFloat } from "@/components/ui/PixelSkillsBanner";
 import { jumpToStageInstant } from "@/lib/stage-registry";
@@ -521,25 +522,21 @@ export function ConnectFooterSection({
                 </div>
 
                 {resume.url ? (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <a
+                  <div className="flex flex-wrap items-center gap-4">
+                    <AccentLinkButton
                       href={resume.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-resume-open
-                      className="inline-flex min-h-10 items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-4 py-2 font-mono text-xs font-medium leading-none text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                     >
                       <span>Open</span>
-                      <span aria-hidden="true" className="leading-none">
-                        ↗
-                      </span>
-                    </a>
+                    </AccentLinkButton>
                     <button
                       type="button"
                       onClick={handleDownloadResume}
                       disabled={downloading}
                       data-resume-download
-                      className="inline-flex min-h-10 cursor-pointer items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-xs font-medium leading-none text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)] disabled:cursor-wait disabled:opacity-60"
+                      className="inline-flex min-h-11 cursor-pointer items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-xs font-medium leading-none text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)] disabled:cursor-wait disabled:opacity-60"
                     >
                       <span>{downloading ? "Downloading..." : "Download"}</span>
                       <span aria-hidden="true" className="leading-none">

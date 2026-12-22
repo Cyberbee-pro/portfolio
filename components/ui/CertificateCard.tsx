@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { CertificateItem } from "@/lib/about-core";
+import { AccentLinkButton } from "@/components/ui/AccentLinkButton";
 import { cn } from "@/lib/utils";
 
 export interface CertificateCardProps {
@@ -103,19 +104,15 @@ export function CertificateCard({
         )}
 
         {certificate.credentialUri && (
-          <div className="mt-auto flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-subtle)] pt-3">
-            <a
+          <div className="mt-auto flex flex-wrap items-center justify-end gap-4 border-t border-[var(--border-subtle)] pt-3">
+            <AccentLinkButton
               href={certificate.credentialUri}
               target="_blank"
               rel="noopener noreferrer"
               data-certificate-verify
-              className="inline-flex min-h-10 items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-4 py-2 font-mono text-xs font-medium leading-none text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
             >
               <span>Verify</span>
-              <span aria-hidden="true" className="leading-none">
-                ↗
-              </span>
-            </a>
+            </AccentLinkButton>
           </div>
         )}
       </div>

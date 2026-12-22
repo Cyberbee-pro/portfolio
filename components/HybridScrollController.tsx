@@ -15,6 +15,7 @@ import {
 } from "@/lib/stage-registry";
 
 const QUIET_GAP_MS = 180;
+const BIO_SETTLE_LOCK_MS = 380;
 const TOUCH_SWIPE_THRESHOLD_PX = 40;
 const MIN_WHEEL_DELTA_PX = 4;
 
@@ -191,12 +192,21 @@ export function HybridScrollController() {
       const y = window.scrollY;
       const now = performance.now();
 
-      // Detect native downward arrival crossing into #bio and arm brief inertia guard
-      if (lastScrollY < stops.bio - 2 && y >= stops.bio - 2) {
-        if (y > stops.bio + 2 && y < stops.skills - 2) {
+      // Detect native downward arrival crossing into #bio and lock briefly so bursts settle on #bio
+      if (lastScrollY < stops.bio - 16 && y >= stops.bio - 2) {
+        if (y > stops.bio + 2) {
           window.scrollTo({ top: stops.bio, left: 0, behavior: "instant" });
         }
-        armCooldown(now, lastAbsDelta, QUIET_GAP_MS + 40);
+        armCooldown(now, lastAbsDelta, BIO_SETTLE_LOCK_MS);
+        lastReportedStage = "bio";
+        replaceStageHash("bio");
+        lastScrollY = window.scrollY;
+        return;
+      }
+
+      // Detect upward arrival crossing from #skills into #bio and arm settle lock
+      if (lastScrollY >= stops.skills - 2 && y < stops.skills - 2 && y >= stops.bio - 2) {
+        armCooldown(now, lastAbsDelta, Math.max(shutterMs, BIO_SETTLE_LOCK_MS));
       }
 
       lastScrollY = window.scrollY;
@@ -225,9 +235,10 @@ export function HybridScrollController() {
           event.preventDefault();
           window.scrollTo({ top: stops.bio, left: 0, behavior: "instant" });
           lastReportedStage = "bio";
+          lastScrollY = stops.bio;
           replaceStageHash("bio");
           window.dispatchEvent(new Event("scroll"));
-          armCooldown(now, absDelta, QUIET_GAP_MS + 40);
+          armCooldown(now, absDelta, BIO_SETTLE_LOCK_MS);
           return;
         }
         lastWheelTs = now;
@@ -388,9 +399,23 @@ export function HybridScrollController() {
       const currentId = resolveStageIdAtScrollY(y, stops);
       const currentIdx = stageIndexOf(currentId);
 
-      // Keep Hero <-> Bio native for upward keys on Bio and all keys inside Hero
-      if (currentId === "start") return;
-      if (currentId === "bio" && dir < 0) return;
+      // Keep Hero <-> Bio native for upward keys on Bio, but clamp downward keys that would skip #bio
+      if (currentId === "start") {
+        if (dir > 0 && (key === "PageDown" || key === " ")) {
+          const stepPx = window.innerHeight * 0.875;
+          if (y + stepPx >= stops.bio) {
+            event.preventDefault();
+            stepToStage("bio", performance.now(), 120);
+          }
+        }
+        return;
+      }
+      if (currentId === "bio" && dir < 0) {
+        if (performance.now() < lockedUntilMs) {
+          event.preventDefault();
+        }
+        return;
+      }
       if (canNestedContainerScroll(event.target, dir)) return;
       if (currentId === "connect") {
         if (dir > 0 && y < stops.maxScroll - 2) return;
@@ -416,7 +441,23 @@ export function HybridScrollController() {
       lastAbsDelta = 0;
     };
 
+    const handleResize = () => {
+      if (isLoaderBlockingPage() || isRootScrollLocked()) return;
+      if (lastReportedStage === "start") return;
+      const stops = getStageStops();
+      const targetTop = getStageScrollY(lastReportedStage, stops);
+      if (lastReportedStage === "connect" && window.scrollY > stops.connect + 2) {
+        return;
+      }
+      if (Math.abs(window.scrollY - targetTop) > 4) {
+        window.scrollTo({ top: targetTop, left: 0, behavior: "instant" });
+        lastScrollY = targetTop;
+        window.dispatchEvent(new Event("portfolio:jump-sync"));
+      }
+    };
+
     window.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("resize", handleResize, { passive: true });
     window.addEventListener("wheel", handleWheel, { passive: false });
     window.addEventListener("touchstart", handleTouchStart, { passive: true });
     window.addEventListener("touchmove", handleTouchMove, { passive: false });
@@ -429,6 +470,7 @@ export function HybridScrollController() {
       if (hashAlignRaf) window.cancelAnimationFrame(hashAlignRaf);
       window.removeEventListener("hashchange", handleHashChange);
       window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleResize);
       window.removeEventListener("wheel", handleWheel);
       window.removeEventListener("touchstart", handleTouchStart);
       window.removeEventListener("touchmove", handleTouchMove);
