@@ -454,7 +454,7 @@ export function ConnectFooterSection({
                   No social links published yet.
                 </div>
               ) : (
-                <ul className="flex flex-wrap gap-3">
+                <ul className="flex flex-wrap gap-4">
                   {socials.map((social) => {
                     const isMailto = social.url
                       .toLowerCase()
@@ -466,15 +466,21 @@ export function ConnectFooterSection({
                           target={isMailto ? undefined : "_blank"}
                           rel={isMailto ? undefined : "noopener noreferrer"}
                           data-connect-social-link
-                          className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                          className="connect-social-link group inline-flex"
                         >
-                          {renderSocialIcon(social)}
-                          <span>{social.label}</span>
-                          {!isMailto && (
-                            <span aria-hidden="true" className="leading-none">
-                              ↗
-                            </span>
-                          )}
+                          <SkillLabel
+                            as="span"
+                            accent="cyan"
+                            fgClassName="min-h-10 gap-2 px-3.5 py-2 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 group-hover:border-[var(--accent-cyan)] group-hover:text-[var(--accent-cyan)] group-focus-visible:border-[var(--accent-cyan)] group-focus-visible:text-[var(--accent-cyan)]"
+                          >
+                            {renderSocialIcon(social)}
+                            <span>{social.label}</span>
+                            {!isMailto && (
+                              <span aria-hidden="true" className="leading-none">
+                                ↗
+                              </span>
+                            )}
+                          </SkillLabel>
                         </a>
                       </li>
                     );
