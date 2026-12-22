@@ -66,20 +66,95 @@ const KeyButton = React.forwardRef<HTMLButtonElement, SoftKeyProps>(
       className = "",
       style,
       type = "button",
+      onClick,
+      onPointerDown,
+      onKeyDown,
+      disabled,
       ...props
     },
     ref,
   ) {
     void _caption;
     const Icon = typeof icon === "string" ? icons[icon] : null;
+    const [pressed, setPressed] = React.useState(false);
+    const pressTimerRef = React.useRef<number | null>(null);
+    const pressRafRef = React.useRef<number | null>(null);
+
+    React.useEffect(() => {
+      return () => {
+        if (pressTimerRef.current !== null) {
+          window.clearTimeout(pressTimerRef.current);
+        }
+        if (pressRafRef.current !== null) {
+          window.cancelAnimationFrame(pressRafRef.current);
+        }
+      };
+    }, []);
+
+    const triggerPress = React.useCallback(() => {
+      if (disabled) return;
+      if (
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        return;
+      }
+
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+      }
+      if (pressRafRef.current !== null) {
+        window.cancelAnimationFrame(pressRafRef.current);
+        pressRafRef.current = null;
+      }
+
+      const msRaw = getComputedStyle(document.documentElement)
+        .getPropertyValue("--soft-keys-press-ms")
+        .trim();
+      const parsed = Number.parseFloat(msRaw);
+      const durationMs = Number.isFinite(parsed)
+        ? msRaw.endsWith("s") && !msRaw.endsWith("ms")
+          ? parsed * 1000
+          : parsed
+        : 280;
+
+      // Retrigger keyframe cleanly on rapid successive activations
+      setPressed(false);
+      pressRafRef.current = window.requestAnimationFrame(() => {
+        pressRafRef.current = null;
+        setPressed(true);
+        pressTimerRef.current = window.setTimeout(() => {
+          pressTimerRef.current = null;
+          setPressed(false);
+        }, durationMs + 20);
+      });
+    }, [disabled]);
+
     return (
       <button
         {...props}
         ref={ref}
         type={type}
+        disabled={disabled}
         aria-label={label}
+        data-pressed={pressed ? "true" : undefined}
         className={`sk-button ${className}`.trim()}
         style={{ "--sk-size": `${validSize(size)}px`, ...style } as KeyStyle}
+        onPointerDown={(event) => {
+          triggerPress();
+          onPointerDown?.(event);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            triggerPress();
+          }
+          onKeyDown?.(event);
+        }}
+        onClick={(event) => {
+          triggerPress();
+          onClick?.(event);
+        }}
       >
         <span className="sk-surface" aria-hidden="true">
           <img

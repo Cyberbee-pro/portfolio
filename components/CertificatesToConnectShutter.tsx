@@ -91,6 +91,7 @@ export function CertificatesToConnectShutter({
         clearRevealTimer();
         isWipeTriggered = enteredBoundary;
         wipeEl.dataset.wipeActive = enteredBoundary ? "true" : "false";
+        wipeEl.dataset.shutterCover = "false";
         applyShell(enteredBoundary, enteredBoundary);
         return;
       }
@@ -102,12 +103,15 @@ export function CertificatesToConnectShutter({
           clearRevealTimer();
 
           if (wipeTotalMs <= 0) {
+            wipeEl.dataset.shutterCover = "false";
             applyShell(true);
           } else {
+            wipeEl.dataset.shutterCover = "true";
             revealTimerId = window.setTimeout(() => {
               revealTimerId = null;
               if (!isWipeTriggered) return;
               applyShell(true);
+              wipeEl.dataset.shutterCover = "false";
             }, wipeTotalMs);
           }
         }
@@ -120,6 +124,11 @@ export function CertificatesToConnectShutter({
           isWipeTriggered = false;
           wipeEl.dataset.wipeActive = "false";
           applyShell(false);
+          revealTimerId = window.setTimeout(() => {
+            revealTimerId = null;
+            if (isWipeTriggered) return;
+            wipeEl.dataset.shutterCover = "false";
+          }, wipeTotalMs);
         }
         return;
       }
@@ -128,7 +137,13 @@ export function CertificatesToConnectShutter({
         clearRevealTimer();
         isWipeTriggered = false;
         applyShell(false);
+        wipeEl.dataset.shutterCover = "true";
         wipeEl.dataset.wipeActive = "false";
+        revealTimerId = window.setTimeout(() => {
+          revealTimerId = null;
+          if (isWipeTriggered) return;
+          wipeEl.dataset.shutterCover = "false";
+        }, wipeTotalMs);
       }
     };
 

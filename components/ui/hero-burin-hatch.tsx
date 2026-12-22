@@ -1068,7 +1068,7 @@ export function HeroBurinHatch({
         className,
       )}
     >
-      <div className="grid w-full grid-cols-1 items-center gap-[var(--burin-split-gap)] lg:grid-cols-[1.15fr_0.85fr]">
+      <div className="grid w-full grid-cols-1 items-center gap-[var(--burin-split-gap)] lg:grid-cols-[1.08fr_0.92fr]">
         <div
           ref={leftColRef}
           className="flex flex-col items-start gap-[var(--burin-stack-gap)]"
@@ -1160,7 +1160,7 @@ export function HeroBurinHatch({
 
         <div
           ref={rightColRef}
-          className="flex w-full items-center justify-center lg:justify-end"
+          className="flex w-full items-center justify-center lg:pr-[var(--burin-dock-gutter)]"
         >
           <BurinPortraitStage
             pinkRef={circlePinkRef}

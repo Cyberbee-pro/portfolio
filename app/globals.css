@@ -132,9 +132,10 @@
   --cert-page-z: 50;
   --connect-shutter-z: 55;
   --connect-page-z: 60;
-  --soft-keys-z: 60;
+  --soft-keys-z: 62;
+  --stage-shutter-overlay-z: 64;
   --soft-keys-right: 24px;
-  --soft-keys-top: 57%;
+  --soft-keys-top: 54%;
   --soft-keys-size: 64px;
   --soft-keys-icon-color: #243a32;
   --soft-keys-icon-shadow: #ffffff65;
@@ -142,8 +143,13 @@
   --soft-keys-perspective: 900px;
   --soft-keys-enter-ms: 390ms;
   --soft-keys-stagger-ms: 45ms;
+  --soft-keys-press-ms: 280ms;
+  --soft-keys-start-delay-ms: 130ms;
   --soft-keys-outro-ms: 560ms;
   --soft-keys-outro-stagger-ms: 28ms;
+  --burin-circle-offset-x: var(--shadow-offset-x);
+  --burin-circle-offset-y: var(--shadow-offset-y);
+  --burin-dock-gutter: 0px;
   --dwell-bar-height: 4px;
   --dwell-bar-z: 65;
   --connect-grid-density: 2.2;
@@ -373,7 +379,10 @@
   :root {
     --burin-split-gap: 3rem;
     --burin-stack-gap: 2.25rem;
-    --burin-stage-size: min(38vw, 66dvh);
+    --burin-stage-size: min(29vw, 50dvh);
+    --burin-circle-offset-x: calc(var(--shadow-offset-x) * 0.78);
+    --burin-circle-offset-y: calc(var(--shadow-offset-y) * 0.78);
+    --burin-dock-gutter: 11.5rem;
     --burin-card-pad-x: var(--card-pad-x);
     --burin-card-pad-y: var(--card-pad-y);
     --skills-grid-gap: 1.25rem;
@@ -473,8 +482,8 @@ body {
 
 .burin-circle-pink {
   position: absolute;
-  top: var(--shadow-offset-y);
-  left: var(--shadow-offset-x);
+  top: var(--burin-circle-offset-y, var(--shadow-offset-y));
+  left: var(--burin-circle-offset-x, var(--shadow-offset-x));
   width: 100%;
   height: 100%;
   background-color: var(--accent-pink);
@@ -624,6 +633,8 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 /* Stage mode: interruptible bottom-up cover & reverse retract */
 .stripe-shutter-stage {
+  position: fixed;
+  inset: 0;
   transition: visibility 0ms linear
     calc(
       (var(--stripe-count, 10) - 1) * var(--stripe-stagger-ms) +
@@ -633,6 +644,21 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 .stripe-shutter-stage[data-wipe-active="true"] {
   visibility: visible;
+  transition: visibility 0ms linear 0ms;
+}
+
+/* During active forward/reverse sweep, lift shutter strictly above StageSoftKeysDock (62) */
+.stripe-shutter-stage[data-shutter-cover="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: var(--stage-shutter-overlay-z) !important;
+  visibility: visible !important;
+  transition: visibility 0ms linear 0ms;
+}
+
+/* Once transition finishes, drop settled stage shutter behind active stage shell */
+.stripe-shutter-stage[data-shutter-cover="false"] {
+  visibility: hidden;
   transition: visibility 0ms linear 0ms;
 }
 
@@ -884,8 +910,40 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 .sk-button:active:not(:disabled) .sk-surface,
 .sk-stack .sk-button:active:not(:disabled) .sk-surface {
-  transform: translate3d(0, 2px, -18px) scale(0.92);
-  filter: brightness(0.94);
+  transform: translate3d(0, 3px, -18px) scale(0.92);
+  filter: brightness(0.92);
+}
+
+@keyframes sk-key-press {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1);
+  }
+  24% {
+    transform: translate3d(0, 4px, -22px) scale(0.91);
+    filter: brightness(0.9);
+  }
+  54% {
+    transform: translate3d(0, 4px, -22px) scale(0.91);
+    filter: brightness(0.92);
+  }
+  82% {
+    transform: translate3d(0, -1px, 4px) scale(1.015);
+    filter: brightness(1.02);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1);
+  }
+}
+
+.sk-button[data-pressed="true"] .sk-surface {
+  animation: sk-key-press var(--soft-keys-press-ms, 280ms)
+    cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sk-button[data-pressed="true"] .sk-icon {
+  filter: drop-shadow(0 0 0 transparent);
 }
 
 .sk-button:disabled {

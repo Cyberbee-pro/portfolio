@@ -26,6 +26,7 @@ const KEY_COUNT = 4;
 
 function isStageVisibleForDock(stage: StageId): boolean {
   return (
+    stage === "bio" ||
     stage === "skills" ||
     stage === "projects" ||
     stage === "certificates" ||
@@ -34,9 +35,9 @@ function isStageVisibleForDock(stage: StageId): boolean {
 }
 
 /**
- * Desktop-only right-edge vertical SoftKeys navigation dock mounted from `#skills` onward.
+ * Desktop-only right-edge vertical SoftKeys navigation dock mounted from `#bio` onward.
  * Routes all 4 actions via `jumpToStageInstant()` with dynamic left-side destination labels,
- * staggered mechanical keyboard seating entrance, tactile press, and infinite-Z outro.
+ * staggered mechanical keyboard seating entrance, stateful press compression, and infinite-Z outro.
  */
 export function StageSoftKeysDock() {
   const dockRef = useRef<HTMLDivElement | null>(null);
@@ -44,6 +45,7 @@ export function StageSoftKeysDock() {
   const [dockState, setDockState] = useState<DockState>("hidden");
   const dockStateRef = useRef<DockState>("hidden");
   const timerRef = useRef<number | null>(null);
+  const actionTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const dockEl = dockRef.current;
@@ -134,6 +136,10 @@ export function StageSoftKeysDock() {
 
     return () => {
       clearTimer();
+      if (actionTimerRef.current !== null) {
+        window.clearTimeout(actionTimerRef.current);
+        actionTimerRef.current = null;
+      }
       loaderObserver?.disconnect();
       window.removeEventListener("scroll", evaluate);
       window.removeEventListener("resize", evaluate);
@@ -144,10 +150,34 @@ export function StageSoftKeysDock() {
 
   const items = useMemo<SoftKeyItem[]>(() => {
     const idx = stageIndexOf(stage);
-    const prevStage: StageId = idx > 0 ? STAGE_IDS[idx - 1] : "bio";
+    const prevStage: StageId = idx > 0 ? STAGE_IDS[idx - 1] : "start";
     const nextStage: StageId | null =
       idx >= 0 && idx < STAGE_IDS.length - 1 ? STAGE_IDS[idx + 1] : null;
     const atConnect = stage === "connect";
+
+    const runStageJump = (target: StageId) => {
+      if (actionTimerRef.current !== null) {
+        window.clearTimeout(actionTimerRef.current);
+        actionTimerRef.current = null;
+      }
+      const reduced =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // Let the physical keycap depression play clearly before triggering #start outro
+      if (target === "start" && !reduced) {
+        const delayMs = readCssDurationMs(
+          getComputedStyle(document.documentElement),
+          "--soft-keys-start-delay-ms",
+          130,
+        );
+        actionTimerRef.current = window.setTimeout(() => {
+          actionTimerRef.current = null;
+          jumpToStageInstant(target);
+        }, delayMs);
+        return;
+      }
+      jumpToStageInstant(target);
+    };
 
     return [
       {
@@ -156,7 +186,7 @@ export function StageSoftKeysDock() {
         color: "white",
         caption: STAGE_LABELS[prevStage],
         label: `Go to ${STAGE_LABELS[prevStage]}`,
-        onClick: () => jumpToStageInstant(prevStage),
+        onClick: () => runStageJump(prevStage),
       },
       {
         id: "down",
@@ -168,7 +198,7 @@ export function StageSoftKeysDock() {
           : "Already at Connect",
         disabled: !nextStage || atConnect,
         onClick: () => {
-          if (nextStage) jumpToStageInstant(nextStage);
+          if (nextStage) runStageJump(nextStage);
         },
       },
       {
@@ -177,7 +207,7 @@ export function StageSoftKeysDock() {
         color: "primrose",
         caption: STAGE_LABELS.start,
         label: "Go to Start",
-        onClick: () => jumpToStageInstant("start"),
+        onClick: () => runStageJump("start"),
       },
       {
         id: "contact",
@@ -187,7 +217,7 @@ export function StageSoftKeysDock() {
         label: atConnect ? "Already at Connect" : "Go to Connect",
         disabled: atConnect,
         onClick: () => {
-          if (!atConnect) jumpToStageInstant("connect");
+          if (!atConnect) runStageJump("connect");
         },
       },
     ];

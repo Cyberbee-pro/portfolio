@@ -584,18 +584,30 @@ export function HeroRevealStage({
         isWipeTriggered = isExitingToNext;
         clearNextPageTimer();
 
-        if (isExitingToNext) {
-          if (wipeTotalMs <= 0 || immediate) {
+        if (immediate) {
+          pageWipeEl.dataset.shutterCover = "false";
+          setNextPageState(isExitingToNext);
+        } else if (isExitingToNext) {
+          if (wipeTotalMs <= 0) {
+            pageWipeEl.dataset.shutterCover = "false";
             setNextPageState(true);
           } else {
+            pageWipeEl.dataset.shutterCover = "true";
             nextPageTimerId = window.setTimeout(() => {
               nextPageTimerId = null;
               if (!isWipeTriggered) return;
               setNextPageState(true);
+              pageWipeEl.dataset.shutterCover = "false";
             }, wipeTotalMs);
           }
         } else {
+          pageWipeEl.dataset.shutterCover = "true";
           setNextPageState(false);
+          nextPageTimerId = window.setTimeout(() => {
+            nextPageTimerId = null;
+            if (isWipeTriggered) return;
+            pageWipeEl.dataset.shutterCover = "false";
+          }, wipeTotalMs);
         }
       } else if (isNextPageActiveRef.current) {
         nextPageShellEl.style.pointerEvents = isExitingToProjects ? "none" : "auto";
@@ -624,18 +636,30 @@ export function HeroRevealStage({
         isProjectsWipeTriggered = isExitingToProjects;
         clearProjectsPageTimer();
 
-        if (isExitingToProjects) {
-          if (wipeTotalMs <= 0 || immediate) {
+        if (immediate) {
+          projectsWipeEl.dataset.shutterCover = "false";
+          setProjectsPageState(isExitingToProjects);
+        } else if (isExitingToProjects) {
+          if (wipeTotalMs <= 0) {
+            projectsWipeEl.dataset.shutterCover = "false";
             setProjectsPageState(true);
           } else {
+            projectsWipeEl.dataset.shutterCover = "true";
             projectsPageTimerId = window.setTimeout(() => {
               projectsPageTimerId = null;
               if (!isProjectsWipeTriggered) return;
               setProjectsPageState(true);
+              projectsWipeEl.dataset.shutterCover = "false";
             }, wipeTotalMs);
           }
         } else {
+          projectsWipeEl.dataset.shutterCover = "true";
           setProjectsPageState(false);
+          projectsPageTimerId = window.setTimeout(() => {
+            projectsPageTimerId = null;
+            if (isProjectsWipeTriggered) return;
+            projectsWipeEl.dataset.shutterCover = "false";
+          }, wipeTotalMs);
         }
       }
 
@@ -974,14 +998,6 @@ export function HeroRevealStage({
             )}
           </div>
 
-          {/* // this is art */}
-          <StripeShutter
-            ref={pageWipeRef}
-            mode="stage"
-            data-page-wipe-stage
-            data-progress="0"
-          />
-
           <div
             ref={nextPageShellRef}
             data-next-page-shell
@@ -998,16 +1014,6 @@ export function HeroRevealStage({
             />
           </div>
 
-          {/* // this is art */}
-          <StripeShutter
-            ref={projectsWipeRef}
-            mode="stage"
-            data-page-wipe-stage
-            data-projects-wipe-stage
-            data-progress="0"
-            className="projects-wipe-stage"
-          />
-
           <div
             ref={projectsPageShellRef}
             data-projects-page-shell
@@ -1020,6 +1026,22 @@ export function HeroRevealStage({
           </div>
         </section>
       </div>
+
+      {/* Rendered outside sticky viewport so shutters stack in root context above StageSoftKeysDock */}
+      <StripeShutter
+        ref={pageWipeRef}
+        mode="stage"
+        data-page-wipe-stage
+        data-progress="0"
+      />
+      <StripeShutter
+        ref={projectsWipeRef}
+        mode="stage"
+        data-page-wipe-stage
+        data-projects-wipe-stage
+        data-progress="0"
+        className="projects-wipe-stage"
+      />
 
       <VisitorReconModal open={isReconOpen} onClose={handleCloseRecon} />
     </div>
