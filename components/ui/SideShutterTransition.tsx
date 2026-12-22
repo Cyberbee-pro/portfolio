@@ -122,8 +122,35 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
       isOpeningScheduledRef.current = false;
       reducedModeRef.current = false;
       setPhaseTracked("idle");
+      window.dispatchEvent(new Event("portfolio:shutter-idle"));
     }, totalRevealMs);
     timersRef.current.push(doneId);
+  }, [clearTimers, setPhaseTracked]);
+
+  // Reset any in-flight route shutter on bfcache restore or browser Back/Forward
+  useEffect(() => {
+    const resetStuckShutter = () => {
+      if (phaseRef.current === "idle") return;
+      clearTimers();
+      pendingPathRef.current = null;
+      isRouteReadyRef.current = false;
+      minHoldDoneRef.current = false;
+      isOpeningScheduledRef.current = false;
+      reducedModeRef.current = false;
+      setPhaseTracked("idle");
+      window.dispatchEvent(new Event("portfolio:shutter-idle"));
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) resetStuckShutter();
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("popstate", resetStuckShutter);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("popstate", resetStuckShutter);
+    };
   }, [clearTimers, setPhaseTracked]);
 
   const handlePathChange = useCallback((pathname: string) => {

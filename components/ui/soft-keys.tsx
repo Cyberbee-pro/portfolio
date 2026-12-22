@@ -80,14 +80,26 @@ const KeyButton = React.forwardRef<HTMLButtonElement, SoftKeyProps>(
     const pressTimerRef = React.useRef<number | null>(null);
     const pressRafRef = React.useRef<number | null>(null);
 
+    // Clear any stale pressed state on bfcache restore, return reset, or unmount
+    const clearPress = () => {
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+      }
+      if (pressRafRef.current !== null) {
+        window.cancelAnimationFrame(pressRafRef.current);
+        pressRafRef.current = null;
+      }
+      setPressed(false);
+    };
+
     React.useEffect(() => {
+      window.addEventListener("portfolio:soft-keys-reset", clearPress);
+      window.addEventListener("pageshow", clearPress);
       return () => {
-        if (pressTimerRef.current !== null) {
-          window.clearTimeout(pressTimerRef.current);
-        }
-        if (pressRafRef.current !== null) {
-          window.cancelAnimationFrame(pressRafRef.current);
-        }
+        window.removeEventListener("portfolio:soft-keys-reset", clearPress);
+        window.removeEventListener("pageshow", clearPress);
+        clearPress();
       };
     }, []);
 

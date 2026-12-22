@@ -7,6 +7,7 @@ import { SoftKeys, type SoftKeyItem } from "@/components/ui/soft-keys";
 import {
   STAGE_IDS,
   jumpToStageInstant,
+  parseStageHash,
   resolveStageIdAtScrollY,
   stageIndexOf,
   stepToStageWithShutter,
@@ -120,7 +121,23 @@ export function StageSoftKeysDock() {
       dockEl.inert = next === "hidden" || next === "exiting";
     };
 
+    const clearStaleShutterCovers = () => {
+      const routeShutter = document.querySelector<HTMLElement>("[data-side-shutter]");
+      if (routeShutter && routeShutter.dataset.shutterPhase !== "idle") return;
+      const stale = document.querySelectorAll<HTMLElement>(
+        '[data-stripe-shutter="stage"][data-shutter-cover="true"]',
+      );
+      for (const el of stale) {
+        el.dataset.shutterCover = "false";
+      }
+    };
+
     const evaluate = () => {
+      const heroRunway = document.querySelector<HTMLElement>(".hero-scroll-runway");
+      if (!heroRunway || heroRunway.offsetHeight < window.innerHeight * 2) {
+        return;
+      }
+
       const loader = document.querySelector<HTMLElement>("[data-loader-runner]");
       const loaderBlocking = Boolean(loader && loader.dataset.done !== "true");
       const currentStage = resolveStageIdAtScrollY(window.scrollY);
@@ -135,16 +152,36 @@ export function StageSoftKeysDock() {
         return;
       }
 
+      const scheduleEnteringSettle = () => {
+        if (timerRef.current !== null) return;
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          if (dockStateRef.current === "entering") {
+            setStateSynced("visible");
+          }
+        }, enterTotalMs + 30);
+      };
+
+      const scheduleExitingSettle = () => {
+        if (timerRef.current !== null) return;
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          if (dockStateRef.current === "exiting") {
+            setStateSynced("hidden");
+          }
+        }, outroTotalMs + 30);
+      };
+
       if (shouldShow) {
         if (currentDock === "hidden" || currentDock === "exiting") {
           clearTimer();
           setStateSynced("entering");
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            if (dockStateRef.current === "entering") {
-              setStateSynced("visible");
-            }
-          }, enterTotalMs + 30);
+          scheduleEnteringSettle();
+        } else {
+          // Always re-sync inert flag so remounts / Activity restores never lock the dock,
+          // and restore the settle timer if a reset event cleared it mid-entrance.
+          dockEl.inert = false;
+          if (currentDock === "entering") scheduleEnteringSettle();
         }
         return;
       }
@@ -152,17 +189,45 @@ export function StageSoftKeysDock() {
       if (currentDock === "visible" || currentDock === "entering") {
         clearTimer();
         setStateSynced("exiting");
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          if (dockStateRef.current === "exiting") {
-            setStateSynced("hidden");
-          }
-        }, outroTotalMs + 30);
+        scheduleExitingSettle();
+      } else {
+        dockEl.inert = true;
+        if (currentDock === "exiting") scheduleExitingSettle();
       }
     };
 
-    // Start inert until first evaluation resolves
-    dockEl.inert = true;
+    let settleRafId = 0;
+    const forceResetAndEvaluate = (realignHash = false) => {
+      cancelSweep.current();
+      clearTimer();
+      clearStaleShutterCovers();
+      window.dispatchEvent(new Event("portfolio:soft-keys-reset"));
+      evaluate();
+      if (settleRafId) window.cancelAnimationFrame(settleRafId);
+      settleRafId = window.requestAnimationFrame(() => {
+        settleRafId = 0;
+        clearStaleShutterCovers();
+        if (realignHash) {
+          const heroRunway = document.querySelector<HTMLElement>(".hero-scroll-runway");
+          const hashStage = parseStageHash(window.location.hash);
+          if (
+            heroRunway &&
+            heroRunway.offsetHeight >= window.innerHeight * 2 &&
+            hashStage &&
+            hashStage !== "start" &&
+            window.scrollY < 10
+          ) {
+            jumpToStageInstant(hashStage);
+            return;
+          }
+        }
+        evaluate();
+      });
+    };
+
+    const handleResetOnly = () => forceResetAndEvaluate(false);
+    const handleResetAndRealign = () => forceResetAndEvaluate(true);
+
     const loaderEl = document.querySelector<HTMLElement>("[data-loader-runner]");
     const loaderObserver = loaderEl ? new MutationObserver(evaluate) : null;
     if (loaderEl && loaderObserver) {
@@ -172,23 +237,26 @@ export function StageSoftKeysDock() {
       });
     }
 
-    evaluate();
+    forceResetAndEvaluate(true);
     window.addEventListener("scroll", evaluate, { passive: true });
     window.addEventListener("resize", evaluate, { passive: true });
-    window.addEventListener("hashchange", evaluate);
-    window.addEventListener("portfolio:jump-sync", evaluate);
+    window.addEventListener("hashchange", handleResetOnly);
+    window.addEventListener("popstate", handleResetAndRealign);
+    window.addEventListener("pageshow", handleResetAndRealign);
+    window.addEventListener("portfolio:shutter-idle", handleResetAndRealign);
+    window.addEventListener("portfolio:jump-sync", handleResetOnly);
 
     return () => {
+      if (settleRafId) window.cancelAnimationFrame(settleRafId);
       clearTimer();
-      if (actionTimerRef.current !== null) {
-        window.clearTimeout(actionTimerRef.current);
-        actionTimerRef.current = null;
-      }
       loaderObserver?.disconnect();
       window.removeEventListener("scroll", evaluate);
       window.removeEventListener("resize", evaluate);
-      window.removeEventListener("hashchange", evaluate);
-      window.removeEventListener("portfolio:jump-sync", evaluate);
+      window.removeEventListener("hashchange", handleResetOnly);
+      window.removeEventListener("popstate", handleResetAndRealign);
+      window.removeEventListener("pageshow", handleResetAndRealign);
+      window.removeEventListener("portfolio:shutter-idle", handleResetAndRealign);
+      window.removeEventListener("portfolio:jump-sync", handleResetOnly);
     };
   }, []);
 
@@ -314,13 +382,16 @@ export function StageSoftKeysDock() {
     ];
   }, [stage, isTransitioning, navigateWithShutter]);
 
+  const isInactive = dockState === "hidden" || dockState === "exiting";
+
   return (
     <div
       ref={dockRef}
       data-soft-keys-dock
       data-dock-state={dockState}
       data-stage={stage}
-      aria-hidden={dockState === "hidden" || dockState === "exiting"}
+      aria-hidden={isInactive}
+      inert={isInactive}
       className="stage-soft-keys-dock hidden lg:flex"
     >
       <SoftKeys
