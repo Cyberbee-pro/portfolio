@@ -15,6 +15,7 @@ import { HeroRevealStage } from "@/components/HeroRevealStage";
 import { HybridScrollController } from "@/components/HybridScrollController";
 import { ProjectsToCertificatesShutter } from "@/components/ProjectsToCertificatesShutter";
 import { StageDwellBar } from "@/components/ui/StageDwellBar";
+import { StageSoftKeysDock } from "@/components/ui/StageSoftKeysDock";
 import { HeroBurinHatch } from "@/components/ui/hero-burin-hatch";
 
 async function PortfolioEntry() {
@@ -64,6 +65,7 @@ async function PortfolioEntry() {
         />
       </CertificatesToConnectShutter>
       <HybridScrollController />
+      <StageSoftKeysDock />
       <StageDwellBar />
     </main>
   );

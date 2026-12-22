@@ -132,6 +132,18 @@
   --cert-page-z: 50;
   --connect-shutter-z: 55;
   --connect-page-z: 60;
+  --soft-keys-z: 60;
+  --soft-keys-right: 24px;
+  --soft-keys-top: 57%;
+  --soft-keys-size: 64px;
+  --soft-keys-icon-color: #243a32;
+  --soft-keys-icon-shadow: #ffffff65;
+  --soft-keys-focus-color: var(--accent-pink);
+  --soft-keys-perspective: 900px;
+  --soft-keys-enter-ms: 390ms;
+  --soft-keys-stagger-ms: 45ms;
+  --soft-keys-outro-ms: 560ms;
+  --soft-keys-outro-stagger-ms: 28ms;
   --dwell-bar-height: 4px;
   --dwell-bar-z: 65;
   --connect-grid-density: 2.2;
@@ -693,6 +705,232 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   transform-origin: left center;
   transform: scaleX(0);
   will-change: transform;
+}
+
+/* SoftKeys right-edge vertical stage navigation dock */
+.stage-soft-keys-dock {
+  position: fixed;
+  right: var(--soft-keys-right);
+  top: var(--soft-keys-top);
+  transform: translateY(-50%);
+  z-index: var(--soft-keys-z);
+  flex-direction: column;
+  align-items: flex-end;
+  perspective: var(--soft-keys-perspective);
+  perspective-origin: right center;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.stage-soft-keys-dock[data-dock-state="entering"],
+.stage-soft-keys-dock[data-dock-state="visible"] {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.stage-soft-keys-dock[data-dock-state="exiting"] {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.sk-stack {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: flex-end;
+  gap: var(--sk-gap);
+  transform-style: preserve-3d;
+}
+
+.sk-stack[data-orientation="vertical"] {
+  flex-direction: column;
+}
+
+.sk-stack[data-orientation="horizontal"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.sk-row {
+  position: relative;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.5rem;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+}
+
+.sk-caption {
+  font-family: var(--font-mono-stack);
+  font-size: 0.72rem;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  transition: transform 160ms var(--ease-mechanical), color 160ms ease;
+}
+
+.sk-row[data-disabled="true"] .sk-caption {
+  opacity: 0.42;
+}
+
+.sk-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--sk-size);
+  height: var(--sk-size);
+  min-width: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 22%;
+  background: transparent;
+  color: inherit;
+  vertical-align: middle;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  flex: none;
+}
+
+.sk-surface {
+  position: absolute;
+  display: block;
+  width: var(--sk-size);
+  height: var(--sk-size);
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transition: transform 160ms var(--ease-mechanical), filter 160ms ease;
+}
+
+.sk-material {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  clip-path: inset(6.7% round 14%);
+  user-select: none;
+}
+
+.sk-icon {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 27%;
+  height: 27%;
+  left: 32.5%;
+  top: 37.5%;
+  color: var(--sk-icon-color, var(--soft-keys-icon-color));
+  filter: drop-shadow(0 1px 0 var(--soft-keys-icon-shadow));
+}
+
+.sk-icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sk-stack[data-orientation="vertical"] .sk-button {
+  height: calc(var(--sk-size) * 0.866);
+}
+
+.sk-stack[data-orientation="vertical"] .sk-surface {
+  top: calc(var(--sk-size) * -0.067);
+}
+
+.sk-stack[data-orientation="horizontal"] .sk-button {
+  width: calc(var(--sk-size) * 0.866);
+}
+
+.sk-stack[data-orientation="horizontal"] .sk-surface {
+  left: calc(var(--sk-size) * -0.067);
+}
+
+@media (hover: hover) {
+  .sk-button:hover:not(:disabled) .sk-surface {
+    transform: translate3d(0, -3px, 0);
+    filter: brightness(1.03);
+  }
+
+  .sk-stack[data-orientation="vertical"] .sk-button:hover:not(:disabled) .sk-surface {
+    transform: translate3d(-4px, 0, 0);
+    filter: brightness(1.03);
+  }
+
+  .sk-button:hover:not(:disabled) ~ .sk-caption {
+    color: var(--ink-primary);
+    transform: translate3d(-5px, 0, 0);
+  }
+}
+
+.sk-button:focus-visible {
+  outline: 2px solid var(--sk-focus-color, var(--soft-keys-focus-color));
+  outline-offset: 3px;
+}
+
+.sk-button:focus-visible ~ .sk-caption {
+  color: var(--ink-primary);
+  transform: translate3d(-5px, 0, 0);
+}
+
+.sk-button:active:not(:disabled) .sk-surface,
+.sk-stack .sk-button:active:not(:disabled) .sk-surface {
+  transform: translate3d(0, 2px, -18px) scale(0.92);
+  filter: brightness(0.94);
+}
+
+.sk-button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+@keyframes sk-seat-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 140px) rotateX(18deg) scale(1.12);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(0, 3px, -10px) rotateX(-2deg) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
+@keyframes sk-outro-z {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  26% {
+    opacity: 1;
+    transform: translate3d(0, 3px, -28px) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, -1100px) scale(0);
+  }
+}
+
+.stage-soft-keys-dock[data-dock-state="entering"] .sk-row {
+  animation: sk-seat-in var(--soft-keys-enter-ms) var(--ease-mechanical)
+    calc(var(--sk-index, 0) * var(--soft-keys-stagger-ms)) both;
+}
+
+.stage-soft-keys-dock[data-dock-state="exiting"] .sk-row {
+  animation: sk-outro-z var(--soft-keys-outro-ms) cubic-bezier(0.55, 0, 0.85, 0.35)
+    calc(var(--sk-index, 0) * var(--soft-keys-outro-stagger-ms)) both;
 }
 
 .next-page-shell {
@@ -1640,6 +1878,22 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   [data-stage-dwell-bar] {
     display: none !important;
     transition: none !important;
+  }
+
+  .stage-soft-keys-dock {
+    animation: none !important;
+    transition: none !important;
+    transform: translateY(-50%) !important;
+  }
+
+  .sk-row,
+  .sk-button .sk-surface,
+  .sk-caption,
+  .sk-button:hover:not(:disabled) ~ .sk-caption,
+  .sk-button:focus-visible ~ .sk-caption {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
   }
 
   .cert-boundary-runway,
