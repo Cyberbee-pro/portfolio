@@ -1,0 +1,182 @@
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
+import { readCssFloat } from "@/components/ui/PixelSkillsBanner";
+import {
+  StripeShutter,
+  getStripeShutterTotalMs,
+} from "@/components/ui/StripeShutter";
+
+export interface CertificatesToConnectShutterProps {
+  children: ReactNode;
+}
+
+/**
+ * Overlapping boundary 10-stripe bottom-up shutter between `CertificatesSection`
+ * and `ConnectFooterSection` (`#connect`). Triggered at the exact start of the
+ * `#connect` stop with uniform normalized hysteresis and interruptible reversal.
+ */
+export function CertificatesToConnectShutter({
+  children,
+}: CertificatesToConnectShutterProps) {
+  const runwayRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const wipeRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const runwayEl = runwayRef.current;
+    const shellEl = shellRef.current;
+    const wipeEl = wipeRef.current;
+    if (!runwayEl || !shellEl || !wipeEl) return;
+
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+
+    const setShellState = (revealed: boolean, instant = false) => {
+      shellEl.dataset.active = revealed ? "true" : "false";
+      shellEl.dataset.boundaryRevealed = revealed ? "true" : "false";
+      shellEl.style.pointerEvents = revealed ? "auto" : "none";
+      shellEl.inert = !revealed;
+      if (revealed && instant) {
+        shellEl.dataset.instantReveal = "true";
+      } else {
+        delete shellEl.dataset.instantReveal;
+      }
+    };
+
+    if (reducedMotion) {
+      wipeEl.dataset.wipeActive = "false";
+      setShellState(true, true);
+      return;
+    }
+
+    const styles = getComputedStyle(document.documentElement);
+    const wipeTotalMs = getStripeShutterTotalMs(styles);
+    const dwellRatio =
+      Math.max(100, readCssFloat(styles, "--stage-dwell-vh", 135)) / 100;
+    const hysteresis = Math.min(
+      0.2,
+      Math.max(0.005, readCssFloat(styles, "--stage-shutter-hysteresis", 0.025)),
+    );
+
+    const getUpThresholdPx = () =>
+      Math.max(
+        12,
+        Math.round(Math.max(1, window.innerHeight) * dwellRatio * hysteresis),
+      );
+
+    let isWipeTriggered = false;
+    let isShellActive = false;
+    let revealTimerId: number | null = null;
+
+    const clearRevealTimer = () => {
+      if (revealTimerId !== null) {
+        window.clearTimeout(revealTimerId);
+        revealTimerId = null;
+      }
+    };
+
+    const applyShell = (revealed: boolean, instant = false) => {
+      isShellActive = revealed;
+      setShellState(revealed, instant);
+    };
+
+    const syncBoundary = (immediate = false) => {
+      const rect = runwayEl.getBoundingClientRect();
+      const upThresholdPx = getUpThresholdPx();
+      const enteredBoundary = rect.top <= 2;
+
+      if (immediate) {
+        clearRevealTimer();
+        isWipeTriggered = enteredBoundary;
+        wipeEl.dataset.wipeActive = enteredBoundary ? "true" : "false";
+        applyShell(enteredBoundary, enteredBoundary);
+        return;
+      }
+
+      if (!isWipeTriggered) {
+        if (enteredBoundary) {
+          isWipeTriggered = true;
+          wipeEl.dataset.wipeActive = "true";
+          clearRevealTimer();
+
+          if (wipeTotalMs <= 0) {
+            applyShell(true);
+          } else {
+            revealTimerId = window.setTimeout(() => {
+              revealTimerId = null;
+              if (!isWipeTriggered) return;
+              applyShell(true);
+            }, wipeTotalMs);
+          }
+        }
+        return;
+      }
+
+      if (!isShellActive) {
+        if (rect.top > upThresholdPx) {
+          clearRevealTimer();
+          isWipeTriggered = false;
+          wipeEl.dataset.wipeActive = "false";
+          applyShell(false);
+        }
+        return;
+      }
+
+      if (rect.top > upThresholdPx) {
+        clearRevealTimer();
+        isWipeTriggered = false;
+        applyShell(false);
+        wipeEl.dataset.wipeActive = "false";
+      }
+    };
+
+    const handleViewportChange = () => syncBoundary(false);
+    const handleJumpSync = () => syncBoundary(true);
+
+    const resizeObserver = new ResizeObserver(handleViewportChange);
+    resizeObserver.observe(runwayEl);
+
+    syncBoundary(true);
+
+    window.addEventListener("scroll", handleViewportChange, { passive: true });
+    window.addEventListener("resize", handleViewportChange, { passive: true });
+    window.addEventListener("portfolio:jump-sync", handleJumpSync);
+
+    return () => {
+      clearRevealTimer();
+      resizeObserver.disconnect();
+      window.removeEventListener("scroll", handleViewportChange);
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("portfolio:jump-sync", handleJumpSync);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={runwayRef}
+      data-connect-boundary-runway
+      className="connect-boundary-runway"
+    >
+      <StripeShutter
+        ref={wipeRef}
+        mode="stage"
+        data-connect-boundary-shutter
+        className="connect-boundary-shutter"
+      />
+
+      <div
+        ref={shellRef}
+        data-connect-boundary-shell
+        data-boundary-revealed="false"
+        data-active="false"
+        className="connect-boundary-shell"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export default CertificatesToConnectShutter;

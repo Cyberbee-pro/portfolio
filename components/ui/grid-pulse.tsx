@@ -21,6 +21,8 @@ export type GridPulseProps = Omit<
    * the grid's parent container.
    */
   avoid?: string;
+  /** Optional multiplier to intensify autonomous pixel cluster density (default 1 keeps existing sections unchanged). */
+  density?: number;
   /** Skip the opening full-grid ignition sweep and start directly in steady ambient blobs. */
   skipIntro?: boolean;
   /** Pause procedural GridPulse clusters externally when host page is inactive or covered. */
@@ -161,6 +163,7 @@ export function GridPulse({
   ambient = 1,
   maxLit,
   avoid = "[data-grid-avoid]",
+  density = 1,
   skipIntro = false,
   paused = false,
   className,
@@ -187,6 +190,9 @@ export function GridPulse({
     const shellHost = el.closest<HTMLElement>("[data-crt-screen-shell]");
     const skillsHost = el.closest<HTMLElement>("[data-next-page-shell]");
     const projectsHost = el.closest<HTMLElement>("[data-projects-page-shell]");
+    const connectHost = el.closest<HTMLElement>(
+      "[data-connect-boundary-shell]",
+    );
     const scrollHost = el.closest<HTMLElement>(
       "[data-skills-section], [data-projects-section]",
     );
@@ -207,8 +213,13 @@ export function GridPulse({
       if (projectsHost) {
         return projectsHost.dataset.active === "true";
       }
+      if (connectHost) {
+        return connectHost.dataset.active === "true";
+      }
       return true;
     };
+
+    const safeDensity = Math.max(0.25, density);
 
     let cols = 1;
     let rows = 1;
@@ -237,7 +248,9 @@ export function GridPulse({
     const measureText = () => {
       const bounds = el.getBoundingClientRect();
       const scope =
-        el.closest("[data-skills-section], [data-projects-section]") ??
+        el.closest(
+          "[data-skills-section], [data-projects-section], [data-connect-section]",
+        ) ??
         el.parentElement ??
         document;
       const pad = tokens.pad;
@@ -361,7 +374,9 @@ export function GridPulse({
       if (!isShellActive()) return;
       if (col < 0 || row < 0 || col >= cols || row >= rows) return;
       if (isCellBlocked(col, row)) return;
-      if (cells.size >= tokens.ambientMaxActive) return;
+      if (cells.size >= tokens.ambientMaxActive * Math.max(1, safeDensity)) {
+        return;
+      }
 
       const dim = brightness(col, row);
       if (skipAvoid && dim < AVOID_THRESHOLD) return;
@@ -625,7 +640,11 @@ export function GridPulse({
     let beat = 0;
     const scheduleAmbient = (delayMs?: number) => {
       clearTimeout(beat);
-      const interval = Math.max(180, tokens.ambientIntervalMs);
+      const baseInterval = Math.max(180, tokens.ambientIntervalMs);
+      const interval =
+        safeDensity > 1
+          ? Math.max(120, baseInterval / safeDensity)
+          : baseInterval;
       const wait =
         typeof delayMs === "number"
           ? delayMs
@@ -641,13 +660,17 @@ export function GridPulse({
         lastPointerAt === 0 || now - lastPointerAt >= tokens.pointerIdleMs;
       if (!pointerIdle) return;
 
-      const count = Math.max(1, ambient);
+      const count = Math.max(1, Math.round(ambient * safeDensity));
+      const radius =
+        safeDensity > 1
+          ? tokens.ambientClusterRadius * (1 + (safeDensity - 1) * 0.12)
+          : tokens.ambientClusterRadius;
       for (let i = 0; i < count; i++) {
         const spot = findOpenCell();
         spawnCluster(
           spot.col,
           spot.row,
-          tokens.ambientClusterRadius,
+          radius,
           tokens.ambientDecayMs,
           true,
         );
@@ -669,15 +692,24 @@ export function GridPulse({
         lastIgnitionDiag = -1;
         if (skipIntro) {
           ignitionStart = 0;
-          const seedSpot = findOpenCell();
-          spawnCluster(
-            seedSpot.col,
-            seedSpot.row,
-            tokens.ambientClusterRadius,
-            tokens.ambientDecayMs,
-            true,
+          const seedCount =
+            safeDensity > 1 ? Math.min(6, Math.round(safeDensity * 2)) : 1;
+          for (let i = 0; i < seedCount; i++) {
+            const seedSpot = findOpenCell();
+            spawnCluster(
+              seedSpot.col,
+              seedSpot.row,
+              tokens.ambientClusterRadius,
+              tokens.ambientDecayMs,
+              true,
+            );
+          }
+          scheduleAmbient(
+            Math.max(
+              140,
+              (tokens.ambientIntervalMs * 0.45) / Math.max(1, safeDensity),
+            ),
           );
-          scheduleAmbient(Math.max(180, tokens.ambientIntervalMs * 0.45));
         } else {
           ignitionStart = performance.now();
           wake();
@@ -724,7 +756,9 @@ export function GridPulse({
     }
 
     const hostSectionObserver =
-      skillsHost || projectsHost ? new MutationObserver(syncActivity) : null;
+      skillsHost || projectsHost || connectHost
+        ? new MutationObserver(syncActivity)
+        : null;
     if (skillsHost && hostSectionObserver) {
       hostSectionObserver.observe(skillsHost, {
         attributes: true,
@@ -733,6 +767,12 @@ export function GridPulse({
     }
     if (projectsHost && hostSectionObserver) {
       hostSectionObserver.observe(projectsHost, {
+        attributes: true,
+        attributeFilter: ["data-active"],
+      });
+    }
+    if (connectHost && hostSectionObserver) {
+      hostSectionObserver.observe(connectHost, {
         attributes: true,
         attributeFilter: ["data-active"],
       });
@@ -803,7 +843,7 @@ export function GridPulse({
         shellHost?.removeEventListener("burin:scroll-depth", onBurinDepth);
       }
     };
-  }, [cell, reach, ambient, maxLit, avoid, skipIntro]);
+  }, [cell, reach, ambient, maxLit, avoid, density, skipIntro]);
 
   return (
     <div

@@ -1,21 +1,20 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { readCssFloat } from "@/components/ui/PixelSkillsBanner";
 import {
-  readCssDurationMs,
-  readCssFloat,
-} from "@/components/ui/PixelSkillsBanner";
+  StripeShutter,
+  getStripeShutterTotalMs,
+} from "@/components/ui/StripeShutter";
 
 export interface ProjectsToCertificatesShutterProps {
   children: ReactNode;
 }
 
 /**
- * Threshold-triggered dual-layer pink-then-black stage shutter between
- * `ProjectsSection` (`<AsciiAquarium />`) and `CertificatesSection` (`<GridPulse />`).
- * Mirrors `HeroRevealStage.tsx`'s exact `.page-wipe-stage` timing, mechanical easing,
- * and bidirectional threshold snap while keeping scroll unlocked at rest and collapsing
- * to a static boundary under `prefers-reduced-motion: reduce`.
+ * Overlapping boundary 10-stripe bottom-up shutter between `ProjectsSection`
+ * and `CertificatesSection`. Pins `CertificatesSection` for a full uniform
+ * `--stage-dwell` span with normalized hysteresis and interruptible reversal.
  */
 export function ProjectsToCertificatesShutter({
   children,
@@ -53,25 +52,18 @@ export function ProjectsToCertificatesShutter({
     }
 
     const styles = getComputedStyle(document.documentElement);
-    const wipeTotalMs =
-      readCssDurationMs(styles, "--page-wipe-lead-delay-ms", 90) +
-      readCssDurationMs(styles, "--page-wipe-delay-ms", 90) +
-      readCssDurationMs(styles, "--page-wipe-ms", 380);
-    const thresholdRatio = Math.min(
-      0.25,
-      Math.max(0.002, readCssFloat(styles, "--cert-shutter-threshold", 0.005)),
+    const wipeTotalMs = getStripeShutterTotalMs(styles);
+    const dwellRatio =
+      Math.max(100, readCssFloat(styles, "--stage-dwell-vh", 135)) / 100;
+    const hysteresis = Math.min(
+      0.2,
+      Math.max(0.005, readCssFloat(styles, "--stage-shutter-hysteresis", 0.025)),
     );
 
-    const getDownThresholdPx = () =>
-      Math.max(4, Math.round(Math.max(1, window.innerHeight) * thresholdRatio));
-
     const getUpThresholdPx = () =>
-      Math.max(8, Math.round(Math.max(1, window.innerHeight) * 0.01));
-
-    const getRunwayPageTop = () =>
       Math.max(
-        0,
-        Math.round(runwayEl.getBoundingClientRect().top + window.scrollY),
+        12,
+        Math.round(Math.max(1, window.innerHeight) * dwellRatio * hysteresis),
       );
 
     let isWipeTriggered = false;
@@ -91,39 +83,30 @@ export function ProjectsToCertificatesShutter({
     };
 
     const syncBoundary = (immediate = false) => {
-      const vh = Math.max(1, window.innerHeight);
       const rect = runwayEl.getBoundingClientRect();
-      const downThresholdPx = getDownThresholdPx();
       const upThresholdPx = getUpThresholdPx();
-      const enteredPx = vh - rect.top;
+      const enteredBoundary = rect.top <= 2;
 
       if (immediate) {
         clearRevealTimer();
-        const inCerts = rect.top <= upThresholdPx;
-        isWipeTriggered = inCerts;
-        wipeEl.dataset.wipeActive = inCerts ? "true" : "false";
-        applyShell(inCerts, inCerts);
+        isWipeTriggered = enteredBoundary;
+        wipeEl.dataset.wipeActive = enteredBoundary ? "true" : "false";
+        applyShell(enteredBoundary, enteredBoundary);
         return;
       }
 
       if (!isWipeTriggered) {
-        if (enteredPx >= downThresholdPx) {
+        if (enteredBoundary) {
           isWipeTriggered = true;
           wipeEl.dataset.wipeActive = "true";
           clearRevealTimer();
 
           if (wipeTotalMs <= 0) {
-            if (runwayEl.getBoundingClientRect().top > 0) {
-              window.scrollTo({ top: getRunwayPageTop(), behavior: "instant" });
-            }
             applyShell(true);
           } else {
             revealTimerId = window.setTimeout(() => {
               revealTimerId = null;
               if (!isWipeTriggered) return;
-              if (runwayEl.getBoundingClientRect().top > 0) {
-                window.scrollTo({ top: getRunwayPageTop(), behavior: "instant" });
-              }
               applyShell(true);
             }, wipeTotalMs);
           }
@@ -132,7 +115,7 @@ export function ProjectsToCertificatesShutter({
       }
 
       if (!isShellActive) {
-        if (enteredPx < downThresholdPx) {
+        if (rect.top > upThresholdPx) {
           clearRevealTimer();
           isWipeTriggered = false;
           wipeEl.dataset.wipeActive = "false";
@@ -141,21 +124,16 @@ export function ProjectsToCertificatesShutter({
         return;
       }
 
-      if (rect.top >= upThresholdPx) {
+      if (rect.top > upThresholdPx) {
         clearRevealTimer();
         isWipeTriggered = false;
         applyShell(false);
-        if (rect.top < vh) {
-          const projectsEndTop = Math.max(0, getRunwayPageTop() - vh);
-          window.scrollTo({ top: projectsEndTop, behavior: "instant" });
-        }
         wipeEl.dataset.wipeActive = "false";
       }
     };
 
-    const handleViewportChange = () => {
-      syncBoundary(false);
-    };
+    const handleViewportChange = () => syncBoundary(false);
+    const handleJumpSync = () => syncBoundary(true);
 
     const resizeObserver = new ResizeObserver(handleViewportChange);
     resizeObserver.observe(runwayEl);
@@ -164,12 +142,14 @@ export function ProjectsToCertificatesShutter({
 
     window.addEventListener("scroll", handleViewportChange, { passive: true });
     window.addEventListener("resize", handleViewportChange, { passive: true });
+    window.addEventListener("portfolio:jump-sync", handleJumpSync);
 
     return () => {
       clearRevealTimer();
       resizeObserver.disconnect();
       window.removeEventListener("scroll", handleViewportChange);
       window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("portfolio:jump-sync", handleJumpSync);
     };
   }, []);
 
@@ -179,17 +159,13 @@ export function ProjectsToCertificatesShutter({
       data-cert-boundary-runway
       className="cert-boundary-runway"
     >
-      <div
+      <StripeShutter
         ref={wipeRef}
+        mode="stage"
         data-page-wipe-stage
         data-cert-boundary-shutter
-        data-wipe-active="false"
-        aria-hidden="true"
-        className="page-wipe-stage cert-boundary-shutter"
-      >
-        <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
-        <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
-      </div>
+        className="cert-boundary-shutter"
+      />
 
       <div
         ref={shellRef}

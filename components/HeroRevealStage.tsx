@@ -25,6 +25,10 @@ import {
   readCssFloat,
 } from "@/components/ui/PixelSkillsBanner";
 import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
+import {
+  StripeShutter,
+  getStripeShutterTotalMs,
+} from "@/components/ui/StripeShutter";
 import { persistPortfolioCache } from "@/lib/portfolio-cache";
 import {
   acquireScrollLock,
@@ -417,43 +421,42 @@ export function HeroRevealStage({
     ).matches;
 
     const rootStyles = getComputedStyle(document.documentElement);
-    const parseCssMs = (token: string) => {
-      const raw = rootStyles.getPropertyValue(token).trim();
-      const value = Number.parseFloat(raw);
-      if (!Number.isFinite(value)) return 0;
-      return raw.endsWith("ms") ? value : raw.endsWith("s") ? value * 1000 : value;
-    };
     const wipeTotalMs = reducedMotion
       ? 0
-      : parseCssMs("--page-wipe-lead-delay-ms") +
-        parseCssMs("--page-wipe-delay-ms") +
-        parseCssMs("--page-wipe-ms");
+      : getStripeShutterTotalMs(rootStyles);
     const entrySpan = Math.max(
       0.1,
-      readCssFloat(rootStyles, "--hero-entry-span", 0.36),
+      readCssFloat(rootStyles, "--hero-entry-span", 0.25),
     );
-    const bioSwapStart = readCssFloat(rootStyles, "--hero-bio-swap-start", 0.38);
+    const bioSwapStart = readCssFloat(rootStyles, "--hero-bio-swap-start", 0.295);
     const bioSwapSpan = Math.max(
       0.05,
-      readCssFloat(rootStyles, "--hero-bio-swap-span", 0.13),
+      readCssFloat(rootStyles, "--hero-bio-swap-span", 0.105),
     );
-    const skillsStart = readCssFloat(rootStyles, "--skills-runway-start", 0.53);
+    const skillsStart = readCssFloat(rootStyles, "--skills-runway-start", 0.25);
     const skillsSpan = Math.max(
       0.05,
-      readCssFloat(rootStyles, "--skills-runway-span", 0.11),
+      readCssFloat(rootStyles, "--skills-runway-span", 0.25),
     );
     const projectsStart = readCssFloat(
       rootStyles,
       "--projects-runway-start",
-      0.69,
+      0.5,
     );
     const projectsSpan = Math.max(
       0.05,
-      readCssFloat(rootStyles, "--projects-runway-span", 0.12),
+      readCssFloat(rootStyles, "--projects-runway-span", 0.25),
     );
     const wipeThreshold = Math.min(
-      0.9,
-      Math.max(0.05, readCssFloat(rootStyles, "--stage-wipe-threshold", 0.25)),
+      1,
+      Math.max(0.05, readCssFloat(rootStyles, "--stage-shutter-threshold", 1)),
+    );
+    const wipeHysteresis = Math.min(
+      0.2,
+      Math.max(
+        0.005,
+        readCssFloat(rootStyles, "--stage-shutter-hysteresis", 0.025),
+      ),
     );
 
     let targetScroll = 0;
@@ -486,6 +489,7 @@ export function HeroRevealStage({
     };
 
     const applyScrollProgress = (p: number, immediate = false) => {
+      const pRaw = immediate ? p : targetScroll;
       const entryProgress = Math.min(1, Math.max(0, p / entrySpan));
       const bioSwapProgress = Math.min(
         1,
@@ -498,6 +502,14 @@ export function HeroRevealStage({
       const projectsProgress = Math.min(
         1,
         Math.max(0, (p - projectsStart) / projectsSpan),
+      );
+      const nextPageProgressRaw = Math.min(
+        1,
+        Math.max(0, (pRaw - skillsStart) / skillsSpan),
+      );
+      const projectsProgressRaw = Math.min(
+        1,
+        Math.max(0, (pRaw - projectsStart) / projectsSpan),
       );
       scrollProgressRef.current = entryProgress;
 
@@ -517,8 +529,16 @@ export function HeroRevealStage({
         isScreenActiveRef.current = isShellActive;
         setIsScreenActive(isShellActive);
       }
-      const isExitingToNext = nextPageProgress >= wipeThreshold;
-      const isExitingToProjects = projectsProgress >= wipeThreshold;
+      const isExitingToNext = immediate
+        ? nextPageProgressRaw >= wipeThreshold - 0.0005
+        : isWipeTriggered
+          ? nextPageProgressRaw >= wipeThreshold - wipeHysteresis
+          : nextPageProgressRaw >= wipeThreshold - 0.0005;
+      const isExitingToProjects = immediate
+        ? projectsProgressRaw >= wipeThreshold - 0.0005
+        : isProjectsWipeTriggered
+          ? projectsProgressRaw >= wipeThreshold - wipeHysteresis
+          : projectsProgressRaw >= wipeThreshold - 0.0005;
       if (isExitingToProjects !== isSkillsExitingRef.current) {
         isSkillsExitingRef.current = isExitingToProjects;
         setIsSkillsExiting(isExitingToProjects);
@@ -553,6 +573,7 @@ export function HeroRevealStage({
         nextPageShellEl.dataset.active = next ? "true" : "false";
         nextPageShellEl.style.pointerEvents =
           next && !isExitingToProjects ? "auto" : "none";
+        nextPageShellEl.inert = !next || isExitingToProjects;
         if (next !== isNextPageActiveRef.current) {
           isNextPageActiveRef.current = next;
           setIsNextPageActive(next);
@@ -578,6 +599,7 @@ export function HeroRevealStage({
         }
       } else if (isNextPageActiveRef.current) {
         nextPageShellEl.style.pointerEvents = isExitingToProjects ? "none" : "auto";
+        nextPageShellEl.inert = isExitingToProjects;
       }
 
       projectsWipeEl.dataset.wipeActive = isExitingToProjects ? "true" : "false";
@@ -586,6 +608,7 @@ export function HeroRevealStage({
       const setProjectsPageState = (next: boolean) => {
         projectsPageShellEl.dataset.active = next ? "true" : "false";
         projectsPageShellEl.style.pointerEvents = next ? "auto" : "none";
+        projectsPageShellEl.inert = !next;
         if (!next) {
           delete projectsPageShellEl.dataset.instantReveal;
         }
@@ -650,6 +673,24 @@ export function HeroRevealStage({
         applyScrollProgress(smoothedScroll);
         return;
       }
+      // Keep discrete stage shutters responsive on the exact scroll event
+      const nextRaw = Math.min(
+        1,
+        Math.max(0, (targetScroll - skillsStart) / skillsSpan),
+      );
+      const projRaw = Math.min(
+        1,
+        Math.max(0, (targetScroll - projectsStart) / projectsSpan),
+      );
+      const nextCrossing = isWipeTriggered
+        ? nextRaw < wipeThreshold - wipeHysteresis
+        : nextRaw >= wipeThreshold - 0.0005;
+      const projCrossing = isProjectsWipeTriggered
+        ? projRaw < wipeThreshold - wipeHysteresis
+        : projRaw >= wipeThreshold - 0.0005;
+      if (nextCrossing || projCrossing) {
+        applyScrollProgress(smoothedScroll);
+      }
       if (!document.hidden && isRunwayInView && scrollRafId === null) {
         scrollRafId = window.requestAnimationFrame(tickScroll);
       }
@@ -707,7 +748,15 @@ export function HeroRevealStage({
       applyScrollProgress(smoothedScroll);
     }
 
+    const handleJumpSync = () => {
+      stopScrollLoop();
+      targetScroll = computeScrollProgress();
+      smoothedScroll = targetScroll;
+      applyScrollProgress(targetScroll, true);
+    };
+
     window.addEventListener("scroll", syncScrollTarget, { passive: true });
+    window.addEventListener("portfolio:jump-sync", handleJumpSync);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
@@ -716,6 +765,7 @@ export function HeroRevealStage({
       clearNextPageTimer();
       clearProjectsPageTimer();
       window.removeEventListener("scroll", syncScrollTarget);
+      window.removeEventListener("portfolio:jump-sync", handleJumpSync);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
       resizeObserver.disconnect();
@@ -918,17 +968,12 @@ export function HeroRevealStage({
           </div>
 
           {/* // this is art */}
-          <div
+          <StripeShutter
             ref={pageWipeRef}
+            mode="stage"
             data-page-wipe-stage
-            data-wipe-active="false"
             data-progress="0"
-            aria-hidden="true"
-            className="page-wipe-stage"
-          >
-            <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
-            <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
-          </div>
+          />
 
           <div
             ref={nextPageShellRef}
@@ -947,18 +992,14 @@ export function HeroRevealStage({
           </div>
 
           {/* // this is art */}
-          <div
+          <StripeShutter
             ref={projectsWipeRef}
+            mode="stage"
             data-page-wipe-stage
             data-projects-wipe-stage
-            data-wipe-active="false"
             data-progress="0"
-            aria-hidden="true"
-            className="page-wipe-stage projects-wipe-stage"
-          >
-            <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
-            <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
-          </div>
+            className="projects-wipe-stage"
+          />
 
           <div
             ref={projectsPageShellRef}

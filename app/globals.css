@@ -108,28 +108,43 @@
   --glyph-crest: var(--accent-pink);
   --glyph-cell: 15;
 
-  /* Scroll runway (Page 1 CRT entry -> Page 2 Skills -> Page 3 Projects) */
-  --scroll-runway-height: 560dvh;
-  --hero-entry-span: 0.28;
+  /* Uniform stage dwell & shutter tokens (6 stages: Hero -> Bio -> Skills -> Projects -> Certificates -> Connect) */
+  --stage-dwell-vh: 135;
+  --stage-dwell: 135dvh;
+  --scroll-runway-height: calc(100dvh + var(--stage-dwell) * 4);
+  --hero-entry-span: 0.25;
   --hero-bio-swap-start: 0.295;
   --hero-bio-swap-span: 0.105;
-  --skills-runway-start: 0.415;
-  --skills-runway-span: 0.085;
-  --projects-runway-start: 0.54;
-  --projects-runway-span: 0.10;
-  --stage-wipe-threshold: 0.25;
+  --skills-runway-start: 0.25;
+  --skills-runway-span: 0.25;
+  --projects-runway-start: 0.5;
+  --projects-runway-span: 0.25;
+  --stage-shutter-threshold: 1;
+  --stage-shutter-hysteresis: 0.025;
 
-  /* Bottom-to-top dual-layer page wipe & section shell tokens */
-  --page-wipe-lead-delay-ms: 90ms;
-  --page-wipe-ms: 380ms;
-  --page-wipe-delay-ms: 90ms;
+  /* Shared 10-stripe bottom-up shutter timing & stacking tokens */
+  --stripe-count: 10;
+  --stripe-ms: 280ms;
+  --stripe-stagger-ms: 32ms;
+  --stripe-curtain-delay-ms: 65ms;
   --page-wipe-z: 25;
   --next-page-z: 30;
   --projects-wipe-z: 35;
   --projects-page-z: 40;
   --cert-shutter-z: 45;
   --cert-page-z: 50;
-  --cert-shutter-threshold: 0.005;
+  --connect-shutter-z: 55;
+  --connect-page-z: 60;
+  --dwell-bar-height: 2px;
+  --dwell-bar-z: 65;
+  --connect-grid-density: 2.2;
+  --connect-heading-size: clamp(1.75rem, 4.2vw, var(--projects-heading-size));
+  --connect-section-max-w: 76rem;
+  --connect-gap: 1.75rem;
+  --connect-form-gap: 0.875rem;
+  --connect-status-ok: var(--terminal-prompt-green);
+  --connect-status-err: var(--tab-away-red);
+  --terminal-easter-z: 80;
 
   /* PixelSkillsBanner pastel-neon mosaic header tokens */
   --pixel-banner-height: 13.5rem;
@@ -272,7 +287,6 @@
   --terminal-dot-green: #59c24f;
   --terminal-easter-radius: 12px;
   --terminal-easter-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
-  --terminal-easter-z: 60;
   --terminal-backdrop-blur: 6px;
   --terminal-swoosh-open-ms: 340ms;
   --terminal-swoosh-close-ms: 210ms;
@@ -554,45 +568,129 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   pointer-events: none;
 }
 
-/* Bottom-to-top dual-layer pink-then-black transition & blank next-page stage */
-.page-wipe-stage {
+/* Shared 10-column staggered bottom-up stripe shutter (stage & route modes) */
+.stripe-shutter {
   position: absolute;
   inset: 0;
   z-index: var(--page-wipe-z);
   pointer-events: none;
   overflow: hidden;
+  visibility: hidden;
 }
 
-.page-wipe-layer {
+.stripe-shutter-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--stripe-count, 10), minmax(0, 1fr));
+}
+
+.stripe-col {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+.stripe-layer {
   position: absolute;
   inset: 0;
   transform-origin: bottom center;
   transform: scaleY(0);
 }
 
-.page-wipe-pink {
+.stripe-pink {
   z-index: 1;
   background-color: var(--accent-pink);
-  transition: transform var(--page-wipe-ms) var(--ease-mechanical)
-    var(--page-wipe-delay-ms);
 }
 
-.page-wipe-black {
+.stripe-black {
   z-index: 2;
   background-color: var(--bg-canvas);
-  transition: transform var(--page-wipe-ms) var(--ease-mechanical) 0ms;
 }
 
-[data-page-wipe-stage][data-wipe-active="true"] .page-wipe-pink {
+/* Stage mode: interruptible bottom-up cover & reverse retract */
+.stripe-shutter-stage {
+  transition: visibility 0ms linear
+    calc(
+      (var(--stripe-count, 10) - 1) * var(--stripe-stagger-ms) +
+        var(--stripe-curtain-delay-ms) + var(--stripe-ms)
+    );
+}
+
+.stripe-shutter-stage[data-wipe-active="true"] {
+  visibility: visible;
+  transition: visibility 0ms linear 0ms;
+}
+
+.stripe-shutter-stage .stripe-layer {
+  will-change: transform;
+}
+
+.stripe-shutter-stage .stripe-pink {
+  transition: transform var(--stripe-ms) var(--ease-mechanical)
+    calc(
+      (var(--stripe-count, 10) - 1 - var(--stripe-index, 0)) *
+        var(--stripe-stagger-ms) + var(--stripe-curtain-delay-ms)
+    );
+}
+
+.stripe-shutter-stage .stripe-black {
+  transition: transform var(--stripe-ms) var(--ease-mechanical)
+    calc(
+      (var(--stripe-count, 10) - 1 - var(--stripe-index, 0)) *
+        var(--stripe-stagger-ms)
+    );
+}
+
+.stripe-shutter-stage[data-wipe-active="true"] .stripe-pink {
   transform: scaleY(1);
-  transition-delay: var(--page-wipe-lead-delay-ms);
+  transition-delay: calc(var(--stripe-index, 0) * var(--stripe-stagger-ms));
 }
 
-[data-page-wipe-stage][data-wipe-active="true"] .page-wipe-black {
+.stripe-shutter-stage[data-wipe-active="true"] .stripe-black {
   transform: scaleY(1);
   transition-delay: calc(
-    var(--page-wipe-lead-delay-ms) + var(--page-wipe-delay-ms)
+    var(--stripe-index, 0) * var(--stripe-stagger-ms) +
+      var(--stripe-curtain-delay-ms)
   );
+}
+
+.stripe-shutter-content {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* Minimal flat bottom-edge stage dwell hairline indicator */
+.stage-dwell-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--dwell-bar-z);
+  height: var(--dwell-bar-height);
+  background-color: var(--border-subtle);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-mechanical);
+}
+
+.stage-dwell-bar[data-visible="true"] {
+  opacity: 1;
+}
+
+.stage-dwell-fill {
+  height: 100%;
+  width: 100%;
+  background-color: var(--accent-pink);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
 }
 
 .next-page-shell {
@@ -1012,12 +1110,14 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   pointer-events: auto;
 }
 
-/* Threshold-triggered stage shutter between ProjectsSection and CertificatesSection */
+/* Overlapping uniform sticky runway between ProjectsSection and CertificatesSection */
 .cert-boundary-runway {
   position: relative;
   width: 100%;
-  min-height: 100dvh;
-  background-color: var(--bg-canvas);
+  margin-top: -100dvh;
+  height: calc(var(--stage-dwell) + 100dvh);
+  background-color: transparent;
+  pointer-events: none;
 }
 
 .cert-boundary-shutter {
@@ -1027,8 +1127,12 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 }
 
 .cert-boundary-shell {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: var(--cert-page-z);
+  height: 100dvh;
+  overflow-y: auto;
+  overflow-x: clip;
   background-color: var(--bg-canvas);
   opacity: 0;
   pointer-events: none;
@@ -1036,6 +1140,97 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 [data-cert-boundary-shell][data-active="true"] {
   opacity: 1;
+  pointer-events: auto;
+}
+
+/* Overlapping boundary between Certificates and Connect/Footer (final stop) */
+.connect-boundary-runway {
+  position: relative;
+  width: 100%;
+  margin-top: -100dvh;
+  min-height: 100dvh;
+  background-color: transparent;
+  pointer-events: none;
+}
+
+.connect-boundary-shutter {
+  position: fixed;
+  inset: 0;
+  z-index: var(--connect-shutter-z);
+}
+
+.connect-boundary-shell {
+  position: relative;
+  z-index: var(--connect-page-z);
+  min-height: 100dvh;
+  background-color: var(--bg-canvas);
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-connect-boundary-shell][data-active="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.connect-input {
+  width: 100%;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sharp);
+  color: var(--ink-primary);
+  font-family: var(--font-mono-stack);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  padding: 0.65rem 0.75rem;
+  transition: border-color var(--card-hover-ms) var(--ease-mechanical);
+}
+
+.connect-input::placeholder {
+  color: var(--text-muted);
+}
+
+.connect-input:focus-visible {
+  outline: 2px solid var(--accent-pink);
+  outline-offset: 2px;
+  border-color: var(--accent-pink);
+}
+
+.connect-input[aria-invalid="true"] {
+  border-color: var(--connect-status-err);
+}
+
+.connect-resume-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sharp);
+  background-color: var(--bg-canvas);
+  padding: 0.875rem 1rem;
+}
+
+.connect-honeypot {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+[data-connect-section] [data-connect-reveal] {
+  opacity: 0;
+  transform: translate3d(0, calc(var(--project-enter-y) * 1px), 0);
+  pointer-events: none;
+}
+
+[data-connect-section] [data-connect-reveal][data-revealed="true"],
+[data-connect-boundary-shell][data-instant-reveal="true"] [data-connect-reveal] {
+  opacity: 1;
+  transform: none;
   pointer-events: auto;
 }
 
@@ -1126,8 +1321,8 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   animation: terminal-cursor-blink 1.05s steps(1, end) infinite;
 }
 
-/* Horizontal side-shutter page transition (left->right forward, right->left reverse) */
-.side-shutter-overlay {
+/* Route mode: 10-stripe bottom-up curtain (left->right forward, right->left reverse) */
+.stripe-shutter-route {
   position: fixed;
   inset: 0;
   z-index: var(--shutter-z);
@@ -1136,56 +1331,90 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   visibility: hidden;
 }
 
-.side-shutter-overlay[data-shutter-phase="priming"],
-.side-shutter-overlay[data-shutter-phase="closing"],
-.side-shutter-overlay[data-shutter-phase="loading"],
-.side-shutter-overlay[data-shutter-phase="opening"] {
+.stripe-shutter-route[data-shutter-phase="priming"],
+.stripe-shutter-route[data-shutter-phase="closing"],
+.stripe-shutter-route[data-shutter-phase="loading"],
+.stripe-shutter-route[data-shutter-phase="opening"] {
   visibility: visible;
 }
 
-.side-shutter-overlay[data-shutter-active="true"] {
+.stripe-shutter-route[data-shutter-active="true"] {
   pointer-events: auto;
 }
 
-.side-shutter-layer {
-  position: absolute;
-  inset: 0;
+.stripe-shutter-route[data-shutter-phase="idle"] .stripe-layer,
+.stripe-shutter-route[data-shutter-phase="priming"] .stripe-layer {
+  transform: scaleY(0);
+  transition: none;
   will-change: auto;
 }
 
-.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-layer,
-.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-layer,
-.side-shutter-overlay[data-shutter-phase="opening"] .side-shutter-layer {
+.stripe-shutter-route[data-shutter-phase="closing"] .stripe-layer,
+.stripe-shutter-route[data-shutter-phase="loading"] .stripe-layer,
+.stripe-shutter-route[data-shutter-phase="opening"] .stripe-layer {
   will-change: transform;
 }
 
-.side-shutter-pink {
-  z-index: 1;
-  background-color: var(--accent-pink);
-  transform: translate3d(-102%, 0, 0);
+.stripe-shutter-route[data-shutter-phase="closing"] .stripe-pink,
+.stripe-shutter-route[data-shutter-phase="loading"] .stripe-pink {
+  transform: scaleY(1);
+  transition: transform var(--stripe-ms) var(--ease-mechanical)
+    calc(var(--stripe-index, 0) * var(--stripe-stagger-ms));
 }
 
-.side-shutter-black {
-  z-index: 2;
-  background-color: var(--bg-canvas);
-  transform: translate3d(-102%, 0, 0);
+.stripe-shutter-route[data-shutter-phase="closing"] .stripe-black,
+.stripe-shutter-route[data-shutter-phase="loading"] .stripe-black {
+  transform: scaleY(1);
+  transition: transform var(--stripe-ms) var(--ease-mechanical)
+    calc(
+      var(--stripe-index, 0) * var(--stripe-stagger-ms) +
+        var(--stripe-curtain-delay-ms)
+    );
 }
 
-.side-shutter-overlay[data-shutter-dir="reverse"] .side-shutter-pink,
-.side-shutter-overlay[data-shutter-dir="reverse"] .side-shutter-black {
-  transform: translate3d(102%, 0, 0);
+.stripe-shutter-route[data-shutter-dir="reverse"][data-shutter-phase="closing"] .stripe-pink,
+.stripe-shutter-route[data-shutter-dir="reverse"][data-shutter-phase="loading"] .stripe-pink {
+  transition-delay: calc(
+    (var(--stripe-count, 10) - 1 - var(--stripe-index, 0)) *
+      var(--stripe-stagger-ms)
+  );
 }
 
-.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-pink,
-.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-pink {
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--shutter-wipe-ms) var(--shutter-ease) 0ms;
+.stripe-shutter-route[data-shutter-dir="reverse"][data-shutter-phase="closing"] .stripe-black,
+.stripe-shutter-route[data-shutter-dir="reverse"][data-shutter-phase="loading"] .stripe-black {
+  transition-delay: calc(
+    (var(--stripe-count, 10) - 1 - var(--stripe-index, 0)) *
+      var(--stripe-stagger-ms) + var(--stripe-curtain-delay-ms)
+  );
 }
 
-.side-shutter-overlay[data-shutter-phase="closing"] .side-shutter-black,
-.side-shutter-overlay[data-shutter-phase="loading"] .side-shutter-black {
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--shutter-wipe-ms) var(--shutter-ease) var(--shutter-wipe-delay-ms);
+.stripe-shutter-route[data-shutter-phase="opening"] .stripe-black {
+  transform: scaleY(0);
+  transition: transform var(--stripe-ms) var(--ease-mechanical)
+    calc(var(--stripe-index, 0) * var(--stripe-stagger-ms));
+}
+
+.stripe-shutter-route[data-shutter-phase="opening"] .stripe-pink {
+  transform: scaleY(0);
+  transition: transform var(--stripe-ms) var(--ease-mechanical)
+    calc(
+      var(--stripe-index, 0) * var(--stripe-stagger-ms) +
+        var(--stripe-curtain-delay-ms)
+    );
+}
+
+.stripe-shutter-route[data-shutter-dir="reverse"][data-shutter-phase="opening"] .stripe-black {
+  transition-delay: calc(
+    (var(--stripe-count, 10) - 1 - var(--stripe-index, 0)) *
+      var(--stripe-stagger-ms)
+  );
+}
+
+.stripe-shutter-route[data-shutter-dir="reverse"][data-shutter-phase="opening"] .stripe-pink {
+  transition-delay: calc(
+    (var(--stripe-count, 10) - 1 - var(--stripe-index, 0)) *
+      var(--stripe-stagger-ms) + var(--stripe-curtain-delay-ms)
+  );
 }
 
 .shutter-loader-stage {
@@ -1202,26 +1431,6 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 
 .shutter-loader-stage[data-visible="true"] {
   opacity: 1;
-}
-
-.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="forward"] .side-shutter-pink {
-  transform: translate3d(102%, 0, 0);
-  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) var(--shutter-reveal-delay-ms);
-}
-
-.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="forward"] .side-shutter-black {
-  transform: translate3d(102%, 0, 0);
-  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) 0ms;
-}
-
-.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="reverse"] .side-shutter-pink {
-  transform: translate3d(-102%, 0, 0);
-  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) var(--shutter-reveal-delay-ms);
-}
-
-.side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="reverse"] .side-shutter-black {
-  transform: translate3d(-102%, 0, 0);
-  transition: transform var(--shutter-reveal-ms) var(--shutter-ease) 0ms;
 }
 
 /* Pragen3DShowcase technical backdrop & hotspot chrome */
@@ -1395,15 +1604,23 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
     opacity: 0 !important;
   }
 
+  .stripe-shutter-stage,
+  [data-stripe-shutter="stage"],
   [data-page-wipe-stage],
-  .page-wipe-layer,
-  [data-cert-boundary-shutter] {
+  [data-cert-boundary-shutter],
+  [data-connect-boundary-shutter],
+  .stage-dwell-bar,
+  [data-stage-dwell-bar] {
     display: none !important;
     transition: none !important;
   }
 
-  .cert-boundary-runway {
+  .cert-boundary-runway,
+  .connect-boundary-runway {
+    margin-top: 0 !important;
     min-height: 0 !important;
+    height: auto !important;
+    pointer-events: auto !important;
   }
 
   .projects-stage {
@@ -1414,8 +1631,22 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   }
 
   .cert-boundary-shell,
-  [data-cert-boundary-shell] {
+  [data-cert-boundary-shell],
+  .connect-boundary-shell,
+  [data-connect-boundary-shell] {
+    position: relative !important;
+    height: auto !important;
+    min-height: 100svh !important;
+    overflow: visible !important;
     opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  [data-connect-section] [data-connect-reveal],
+  .connect-input {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
     pointer-events: auto !important;
   }
 
@@ -1484,31 +1715,23 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
     opacity: 1;
   }
 
-  .side-shutter-overlay {
+  .stripe-shutter-route {
+    background-color: var(--bg-canvas);
     opacity: 0;
     transition: opacity var(--shutter-reduced-fade-ms) ease;
   }
 
-  .side-shutter-overlay[data-shutter-phase="closing"],
-  .side-shutter-overlay[data-shutter-phase="loading"] {
+  .stripe-shutter-route[data-shutter-phase="closing"],
+  .stripe-shutter-route[data-shutter-phase="loading"] {
     opacity: 1;
   }
 
-  .side-shutter-overlay[data-shutter-phase="opening"] {
+  .stripe-shutter-route[data-shutter-phase="opening"] {
     opacity: 0;
   }
 
-  .side-shutter-pink {
+  .stripe-shutter-route .stripe-shutter-grid {
     display: none !important;
-  }
-
-  .side-shutter-black,
-  .side-shutter-overlay[data-shutter-dir="reverse"] .side-shutter-black,
-  .side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="forward"] .side-shutter-black,
-  .side-shutter-overlay[data-shutter-phase="opening"][data-shutter-dir="reverse"] .side-shutter-black {
-    transform: none !important;
-    transition: none !important;
-    will-change: auto;
   }
 
   .shutter-loader-stage {

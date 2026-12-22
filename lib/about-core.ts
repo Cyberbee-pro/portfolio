@@ -84,6 +84,22 @@ export interface CertificateItem {
   image: string | null;
 }
 
+export interface PublicSocialLink {
+  id: string;
+  label: string;
+  url: string;
+  platform: string;
+  icon: string;
+  order: number;
+  visible: boolean;
+}
+
+export interface PublicResumeMeta {
+  url: string | null;
+  fileName: string;
+  updatedAt: string | null;
+}
+
 export interface PublicSiteConfig {
   name: string;
   jobTitles: string[];
@@ -92,6 +108,8 @@ export interface PublicSiteConfig {
   bioSummary: string;
   pfpUrl: string | null;
   resumeUrl: string | null;
+  resume: PublicResumeMeta;
+  socials: PublicSocialLink[];
   projects?: ProjectItem[];
   certificates?: CertificateItem[];
 }
@@ -1075,8 +1093,122 @@ function writeServerCache<T>(key: string, value: T): void {
   });
 }
 
+function asSafeSocialUrl(
+  value: unknown,
+  apiOrigin?: string | null,
+): string | null {
+  const raw = asNonEmptyString(value);
+  if (!raw) return null;
+  if (/[\s\x00-\x1f\x7f]/.test(raw)) return null;
+
+  if (raw.toLowerCase().startsWith("mailto:")) {
+    const address = raw.slice(7).split("?")[0]?.trim() ?? "";
+    if (
+      !address ||
+      address.length > 180 ||
+      !/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(address)
+    ) {
+      return null;
+    }
+    return raw;
+  }
+
+  return asSafeHttpUrl(raw, apiOrigin);
+}
+
+function parsePublicSocialLinks(
+  value: unknown,
+  apiOrigin?: string | null,
+): PublicSocialLink[] {
+  if (!Array.isArray(value)) return [];
+  const list: PublicSocialLink[] = [];
+
+  value.forEach((entry, index) => {
+    if (typeof entry !== "object" || entry === null) return;
+    const obj = entry as Record<string, unknown>;
+    if (obj.visible === false) return;
+
+    const label = asNonEmptyString(obj.label);
+    const url = asSafeSocialUrl(obj.url, apiOrigin);
+    if (!label || !url) return;
+
+    const platform =
+      asNonEmptyString(obj.platform) ?? asNonEmptyString(obj.icon) ?? "link";
+    const icon = asNonEmptyString(obj.icon) ?? platform;
+    const order =
+      typeof obj.order === "number" && Number.isFinite(obj.order)
+        ? obj.order
+        : index;
+    const id =
+      asNonEmptyString(obj.id) ??
+      asNonEmptyString(obj._id) ??
+      `${slugifyText(platform) || "social"}-${index}`;
+
+    list.push({
+      id,
+      label,
+      url,
+      platform,
+      icon,
+      order,
+      visible: true,
+    });
+  });
+
+  list.sort((a, b) => a.order - b.order);
+  return list;
+}
+
+function parsePublicResume(
+  topLevelResume: unknown,
+  dataResume: unknown,
+  fallbackResumeUrl: string | null,
+  data: Record<string, unknown>,
+  apiOrigin?: string | null,
+): PublicResumeMeta {
+  const source =
+    typeof dataResume === "object" && dataResume !== null
+      ? (dataResume as Record<string, unknown>)
+      : typeof topLevelResume === "object" && topLevelResume !== null
+        ? (topLevelResume as Record<string, unknown>)
+        : null;
+
+  const rawUrl = source ? source.url : undefined;
+  const resolvedUrl =
+    rawUrl === null
+      ? null
+      : (asSafeHttpUrl(rawUrl, apiOrigin) ?? fallbackResumeUrl);
+
+  const fileName =
+    (source ? asNonEmptyString(source.fileName) : null) ??
+    asNonEmptyString(data.resumeFileName) ??
+    "resume.pdf";
+
+  const updatedAt =
+    (source ? parseDateValue(source.updatedAt) : null) ??
+    parseDateValue(data.resumeUpdatedAt);
+
+  return {
+    url: resolvedUrl,
+    fileName,
+    updatedAt,
+  };
+}
+
+/**
+ * Exposes the validated http/https origin of TRUTH_SOURCE on the server so
+ * client forms can POST directly to `${origin}/api/v1/contact`.
+ */
+export function getPublicTruthSourceOrigin(): string {
+  if (typeof window !== "undefined") {
+    throw new Error("getPublicTruthSourceOrigin must only run on the server");
+  }
+  return resolveApiEndpoint(process.env.TRUTH_SOURCE, "config").origin ?? "";
+}
+
 /**
  * Reads global portfolio metadata from TRUTH_SOURCE (about-core GET /api/v1/config).
+ * Single public read returning unified `socials` and `resume` alongside SiteConfig.
  * Fails closed without personal copy fallbacks if TRUTH_SOURCE is missing or unreachable.
  */
 export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
@@ -1135,6 +1267,19 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
 
     const statusMessage = asNonEmptyString(data.statusMessage) ?? "";
     const bio = asNonEmptyString(data.bio) ?? statusMessage;
+    const topLevel = payload as Record<string, unknown>;
+    const rawResumeUrl = asSafeHttpUrl(data.resumeUrl, resolved.origin);
+    const resume = parsePublicResume(
+      topLevel.resume,
+      data.resume,
+      rawResumeUrl,
+      data,
+      resolved.origin,
+    );
+    const socials = parsePublicSocialLinks(
+      Array.isArray(data.socials) ? data.socials : topLevel.socials,
+      resolved.origin,
+    );
 
     const result: PublicSiteConfigResult = {
       ok: true,
@@ -1145,7 +1290,9 @@ export async function getPublicSiteConfig(): Promise<PublicSiteConfigResult> {
         bio,
         bioSummary: asNonEmptyString(data.bioSummary) ?? "",
         pfpUrl: asSafeHttpUrl(data.pfpUrl, resolved.origin),
-        resumeUrl: asSafeHttpUrl(data.resumeUrl, resolved.origin),
+        resumeUrl: resume.url,
+        resume,
+        socials,
         projects: parseProjectEntries(data.projects, resolved.origin),
         certificates: parseCertificateEntries(data.certificates, resolved.origin),
       },

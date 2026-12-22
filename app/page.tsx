@@ -4,12 +4,16 @@ import {
   getPublicProjects,
   getPublicSiteConfig,
   getPublicSkills,
+  getPublicTruthSourceOrigin,
   resolveProjectsMetadata,
 } from "@/lib/about-core";
 import { CertificatesSection } from "@/components/CertificatesSection";
+import { CertificatesToConnectShutter } from "@/components/CertificatesToConnectShutter";
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
+import { ConnectFooterSection } from "@/components/ConnectFooterSection";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
 import { ProjectsToCertificatesShutter } from "@/components/ProjectsToCertificatesShutter";
+import { StageDwellBar } from "@/components/ui/StageDwellBar";
 import { HeroBurinHatch } from "@/components/ui/hero-burin-hatch";
 
 async function PortfolioEntry() {
@@ -35,6 +39,8 @@ async function PortfolioEntry() {
     certificates.length > 0
       ? certificates
       : (result.config.certificates ?? []);
+  const truthSourceOrigin = getPublicTruthSourceOrigin();
+  const copyrightYear = new Date().getFullYear();
 
   return (
     <main className="relative w-full bg-[var(--bg-canvas)]">
@@ -48,6 +54,15 @@ async function PortfolioEntry() {
       <ProjectsToCertificatesShutter>
         <CertificatesSection certificates={resolvedCertificates} />
       </ProjectsToCertificatesShutter>
+      <CertificatesToConnectShutter>
+        <ConnectFooterSection
+          socials={result.config.socials}
+          resume={result.config.resume}
+          truthSourceOrigin={truthSourceOrigin}
+          copyrightYear={copyrightYear}
+        />
+      </CertificatesToConnectShutter>
+      <StageDwellBar />
     </main>
   );
 }

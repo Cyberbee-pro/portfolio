@@ -13,6 +13,10 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
 import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
+import {
+  StripeShutter,
+  getStripeShutterTotalMs,
+} from "@/components/ui/StripeShutter";
 
 export type ShutterDirection = "forward" | "reverse";
 type ShutterPhase = "idle" | "priming" | "closing" | "loading" | "opening";
@@ -106,9 +110,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
     const styles = getComputedStyle(document.documentElement);
     const totalRevealMs = reducedModeRef.current
       ? readCssDurationMs(styles, "--shutter-reduced-fade-ms", 120) + 20
-      : readCssDurationMs(styles, "--shutter-reveal-ms", 340) +
-        readCssDurationMs(styles, "--shutter-reveal-delay-ms", 45) +
-        50;
+      : getStripeShutterTotalMs(styles) + 40;
 
     setPhaseTracked("opening");
 
@@ -247,15 +249,14 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const closeMs = readCssDurationMs(styles, "--shutter-wipe-ms", 320);
-      const wipeDelayMs = readCssDurationMs(styles, "--shutter-wipe-delay-ms", 55);
+      const closeTotalMs = getStripeShutterTotalMs(styles);
       const holdMs = readCssDurationMs(styles, "--shutter-loader-hold-ms", 220);
 
       setReadout(0);
       setDirection(dir);
       setPhaseTracked("priming");
 
-      // Wait at least one painted frame at the offscreen start position before wiping
+      // Wait at least one painted frame at the start position before wiping
       const raf1 = window.requestAnimationFrame(() => {
         overlayRef.current?.getBoundingClientRect();
         const raf2 = window.requestAnimationFrame(() => {
@@ -275,7 +276,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
             }, 1300);
 
             timersRef.current.push(minHoldId, safetyId);
-          }, closeMs + wipeDelayMs);
+          }, closeTotalMs);
 
           timersRef.current.push(enterLoadingId);
         });
@@ -299,33 +300,28 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
 
       {children}
 
-      <div
+      <StripeShutter
         ref={overlayRef}
+        mode="route"
+        phase={phase}
+        direction={direction}
         data-side-shutter
-        data-shutter-phase={phase}
-        data-shutter-dir={direction}
-        data-shutter-active={phase !== "idle" ? "true" : "false"}
-        aria-hidden={phase !== "loading"}
-        className="side-shutter-overlay"
       >
-        <div className="side-shutter-layer side-shutter-pink" />
-        <div className="side-shutter-layer side-shutter-black">
-          <div
-            data-shutter-loader
-            data-visible={phase === "loading" ? "true" : "false"}
-            role="status"
-            aria-live="polite"
-            aria-label="Transitioning view"
-            className="shutter-loader-stage"
-          >
-            <ProgressLoaderReadout
-              initialPercent={0}
-              textRef={textRef}
-              fillRef={fillRef}
-            />
-          </div>
+        <div
+          data-shutter-loader
+          data-visible={phase === "loading" ? "true" : "false"}
+          role="status"
+          aria-live="polite"
+          aria-label="Transitioning view"
+          className="shutter-loader-stage"
+        >
+          <ProgressLoaderReadout
+            initialPercent={0}
+            textRef={textRef}
+            fillRef={fillRef}
+          />
         </div>
-      </div>
+      </StripeShutter>
     </SideShutterContext.Provider>
   );
 }
