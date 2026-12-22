@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
+import { useSideShutter } from "@/components/ui/SideShutterTransition";
 import { SoftKeys, type SoftKeyItem } from "@/components/ui/soft-keys";
 import {
   STAGE_IDS,
   jumpToStageInstant,
   resolveStageIdAtScrollY,
   stageIndexOf,
+  stepToStageWithShutter,
   type StageId,
 } from "@/lib/stage-registry";
 
@@ -41,11 +43,53 @@ function isStageVisibleForDock(stage: StageId): boolean {
  */
 export function StageSoftKeysDock() {
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const { navigateWithShutter, isTransitioning } = useSideShutter();
   const [stage, setStage] = useState<StageId>("start");
   const [dockState, setDockState] = useState<DockState>("hidden");
   const dockStateRef = useRef<DockState>("hidden");
   const timerRef = useRef<number | null>(null);
   const actionTimerRef = useRef<number | null>(null);
+  const sweepRafRef = useRef<number | null>(null);
+
+  const cancelSweep = useRef<() => void>(() => {});
+  useEffect(() => {
+    cancelSweep.current = () => {
+      if (actionTimerRef.current !== null) {
+        window.clearTimeout(actionTimerRef.current);
+        actionTimerRef.current = null;
+      }
+      if (sweepRafRef.current !== null) {
+        window.cancelAnimationFrame(sweepRafRef.current);
+        sweepRafRef.current = null;
+      }
+    };
+
+    const handleUserInterrupt = (event: Event) => {
+      if (event.type === "keydown") {
+        const key = (event as KeyboardEvent).key;
+        if (
+          (key === "Enter" || key === " ") &&
+          event.target instanceof Element &&
+          event.target.closest("[data-soft-keys-dock]")
+        ) {
+          return;
+        }
+      }
+      if (sweepRafRef.current !== null || actionTimerRef.current !== null) {
+        cancelSweep.current();
+      }
+    };
+
+    window.addEventListener("wheel", handleUserInterrupt, { passive: true });
+    window.addEventListener("touchstart", handleUserInterrupt, { passive: true });
+    window.addEventListener("keydown", handleUserInterrupt);
+    return () => {
+      cancelSweep.current();
+      window.removeEventListener("wheel", handleUserInterrupt);
+      window.removeEventListener("touchstart", handleUserInterrupt);
+      window.removeEventListener("keydown", handleUserInterrupt);
+    };
+  }, []);
 
   useEffect(() => {
     const dockEl = dockRef.current;
@@ -155,16 +199,44 @@ export function StageSoftKeysDock() {
       idx >= 0 && idx < STAGE_IDS.length - 1 ? STAGE_IDS[idx + 1] : null;
     const atConnect = stage === "connect";
 
-    const runStageJump = (target: StageId) => {
-      if (actionTimerRef.current !== null) {
-        window.clearTimeout(actionTimerRef.current);
-        actionTimerRef.current = null;
-      }
+    const runStageJump = (target: StageId, forceRouteShutter = false) => {
+      cancelSweep.current();
+
       const reduced =
         typeof window !== "undefined" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      // Let the physical keycap depression play clearly before triggering #start outro
-      if (target === "start" && !reduced) {
+      if (reduced) {
+        jumpToStageInstant(target);
+        return;
+      }
+
+      const currentStage = resolveStageIdAtScrollY(window.scrollY);
+      const fromIdx = stageIndexOf(currentStage);
+      const toIdx = stageIndexOf(target);
+      const distance = Math.abs(toIdx - fromIdx);
+      const dir = toIdx >= fromIdx ? "forward" : "reverse";
+
+      // Multi-stage hops (or explicit Home button): reuse SideShutterTransition (z: 75 > 62)
+      if (forceRouteShutter || distance > 1) {
+        if (isTransitioning) return;
+        if (target === "start") {
+          const delayMs = readCssDurationMs(
+            getComputedStyle(document.documentElement),
+            "--soft-keys-start-delay-ms",
+            130,
+          );
+          actionTimerRef.current = window.setTimeout(() => {
+            actionTimerRef.current = null;
+            navigateWithShutter("/#start", "reverse");
+          }, delayMs);
+          return;
+        }
+        navigateWithShutter(`/#${target}`, dir);
+        return;
+      }
+
+      // Adjacent Bio -> Start: smooth cancellable scroll sweep back into Hero, then sk-outro-z
+      if (currentStage === "bio" && target === "start") {
         const delayMs = readCssDurationMs(
           getComputedStyle(document.documentElement),
           "--soft-keys-start-delay-ms",
@@ -172,11 +244,30 @@ export function StageSoftKeysDock() {
         );
         actionTimerRef.current = window.setTimeout(() => {
           actionTimerRef.current = null;
-          jumpToStageInstant(target);
+          const startY = window.scrollY;
+          const startedAt = performance.now();
+          const durationMs = 420;
+          const tick = (now: number) => {
+            const t = Math.min(1, (now - startedAt) / durationMs);
+            const eased = 1 - Math.pow(1 - t, 3);
+            const nextY = Math.round(startY * (1 - eased));
+            window.scrollTo({ top: nextY, left: 0, behavior: "instant" });
+            window.dispatchEvent(new Event("scroll"));
+            if (t < 1) {
+              sweepRafRef.current = window.requestAnimationFrame(tick);
+            } else {
+              sweepRafRef.current = null;
+              window.dispatchEvent(new Event("portfolio:jump-sync"));
+            }
+          };
+          sweepRafRef.current = window.requestAnimationFrame(tick);
         }, delayMs);
         return;
       }
-      jumpToStageInstant(target);
+
+      // Adjacent discrete stage hop (#bio <-> #skills <-> #projects <-> #certificates <-> #connect):
+      // Trigger the real 10-stripe shutter sweep at z: 64 strictly above the stationary dock (z: 62)
+      stepToStageWithShutter(target);
     };
 
     return [
@@ -207,7 +298,7 @@ export function StageSoftKeysDock() {
         color: "primrose",
         caption: STAGE_LABELS.start,
         label: "Go to Start",
-        onClick: () => runStageJump("start"),
+        onClick: () => runStageJump("start", true),
       },
       {
         id: "contact",
@@ -221,7 +312,7 @@ export function StageSoftKeysDock() {
         },
       },
     ];
-  }, [stage]);
+  }, [stage, isTransitioning, navigateWithShutter]);
 
   return (
     <div

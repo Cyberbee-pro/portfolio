@@ -237,6 +237,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
       const navigateTarget = () => {
         if (currentPathRef.current === cleanTarget && hashStage) {
           try {
+            window.sessionStorage.removeItem("portfolio:return-target");
             window.history.replaceState(null, "", `#${hashStage}`);
           } catch {
             // Ignore restricted history contexts

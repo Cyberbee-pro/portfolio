@@ -191,6 +191,19 @@ export function jumpToStageInstant(id: StageId): number {
 }
 
 /**
+ * Step to an adjacent stage WITHOUT dispatching `portfolio:jump-sync` so the
+ * matching inter-stage 10-stripe shutter sweeps cleanly over `StageSoftKeysDock`.
+ */
+export function stepToStageWithShutter(id: StageId): number {
+  const stops = getStageStops();
+  const top = getStageScrollY(id, stops);
+  window.scrollTo({ top, left: 0, behavior: "instant" });
+  replaceStageHash(id);
+  window.dispatchEvent(new Event("scroll"));
+  return top;
+}
+
+/**
  * Read any pending one-shot return target stored before navigating back to `/`.
  */
 export function consumePendingReturnStage(): StageId | null {
