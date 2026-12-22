@@ -93,8 +93,8 @@
   --burin-name-size: calc(var(--burin-job-size) * var(--phi));
   --burin-card-pad-x: 1.25rem;
   --burin-card-pad-y: 0.875rem;
-  --burin-pfp-opacity: 0.46;
-  --burin-pfp-filter: grayscale(100%) contrast(1.18) brightness(0.84);
+  --burin-pfp-opacity: 0.62;
+  --burin-pfp-filter: contrast(1.06) brightness(0.82);
   --burin-pfp-mask: radial-gradient(
     closest-side at 50% 50%,
     #000 52%,
@@ -152,6 +152,7 @@
   --burin-dock-gutter: 0px;
   --dwell-bar-height: 4px;
   --dwell-bar-z: 65;
+  --dwell-bar-tau-ms: 100ms;
   --connect-grid-density: 2.2;
   --connect-heading-size: clamp(1.75rem, 4.2vw, var(--projects-heading-size));
   --connect-section-max-w: 76rem;

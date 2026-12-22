@@ -14,10 +14,15 @@ import {
   type StageId,
 } from "@/lib/stage-registry";
 
-const QUIET_GAP_MS = 180;
-const BIO_SETTLE_LOCK_MS = 380;
-const TOUCH_SWIPE_THRESHOLD_PX = 40;
-const MIN_WHEEL_DELTA_PX = 4;
+const GESTURE_QUIET_GAP_MS = 210;
+const STAGE_SETTLE_LOCK_FLOOR_MS = 760;
+const BIO_SETTLE_LOCK_MS = 760;
+const REDUCED_SETTLE_LOCK_MS = 220;
+const REVERSAL_GRACE_MS = 90;
+const WHEEL_STEP_THRESHOLD_PX = 28;
+const MIN_WHEEL_DELTA_PX = 2;
+const TOUCH_SWIPE_THRESHOLD_PX = 52;
+const PROGRAMMATIC_GRACE_MS = 140;
 
 function normalizeWheelDeltaY(event: WheelEvent): number {
   if (event.deltaMode === 1) return event.deltaY * 16;
@@ -27,14 +32,11 @@ function normalizeWheelDeltaY(event: WheelEvent): number {
 
 function isEditableOrModalTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (
+  return Boolean(
     target.closest(
       'input, textarea, select, [contenteditable="true"], [contenteditable=""], [data-visitor-recon-modal], [role="dialog"]',
-    )
-  ) {
-    return true;
-  }
-  return false;
+    ),
+  );
 }
 
 function isRootScrollLocked(): boolean {
@@ -44,6 +46,11 @@ function isRootScrollLocked(): boolean {
 function isLoaderBlockingPage(): boolean {
   const loader = document.querySelector<HTMLElement>("[data-loader-runner]");
   return Boolean(loader && loader.dataset.done !== "true");
+}
+
+function isRouteShutterActive(): boolean {
+  const routeShutter = document.querySelector<HTMLElement>("[data-side-shutter]");
+  return Boolean(routeShutter && routeShutter.dataset.shutterPhase !== "idle");
 }
 
 function canNestedContainerScroll(
@@ -72,21 +79,53 @@ function canNestedContainerScroll(
 }
 
 /**
- * Option 5 Hybrid Scroll Controller:
- * - `Hero (#start) <-> Bio (#bio)` remains natively scroll-scrubbed (zero interception).
- * - `Bio <-> Skills <-> Projects <-> Certificates <-> Connect` steps discretely:
- *   1 intentional gesture (wheel, touch swipe >= 40px, or keyboard) triggers
- *   strictly 1 ten-stripe bottom-up shutter transition with inertia tail filtering.
- * - Passively syncs URL `#hash` via `history.replaceState` and handles `hashchange`.
- * - Completely disables gesture interception under `prefers-reduced-motion: reduce`.
+ * Option 5 Hybrid Scroll Controller with strict one-stage-per-gesture gating:
+ * - `Hero (#start) <-> Bio (#bio)` remains natively scroll-scrubbed, clamped so strong
+ *   flicks/swipes/keys cannot blow past `#bio` into `#skills`.
+ * - Every stage boundary (`#start <-> #bio <-> #skills <-> #projects <-> #certificates <-> #connect`)
+ *   consumes inertia tails via real gesture segmentation (settle cooldown + quiet gap)
+ *   so 1 deliberate gesture advances strictly 1 stage.
+ * - Native `scroll` runaway clamping prevents scrollbar-drag or OS bounce from skipping stages,
+ *   while leaving programmatic `StageSoftKeysDock` / `SideShutterTransition` jumps unobstructed.
+ * - Under `prefers-reduced-motion: reduce`, enforces the same one-stage-per-gesture cap
+ *   with instantaneous jumps and zero animated shutter delay.
  */
 export function HybridScrollController() {
   useEffect(() => {
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
+    const styles = getComputedStyle(document.documentElement);
+    const shutterMs = getStripeShutterTotalMs(styles);
+    const settleLockMs = reducedMotion
+      ? REDUCED_SETTLE_LOCK_MS
+      : Math.max(shutterMs + 140, STAGE_SETTLE_LOCK_FLOOR_MS);
+    const bioSettleLockMs = reducedMotion
+      ? REDUCED_SETTLE_LOCK_MS
+      : Math.max(settleLockMs, BIO_SETTLE_LOCK_MS);
 
     let lastReportedStage: StageId = resolveStageIdAtScrollY(window.scrollY);
+    let lastScrollY = window.scrollY;
+    let lockedUntilMs = 0;
+    let programmaticGraceUntilMs = 0;
+    let lastWheelTs = 0;
+    let gestureConsumed = false;
+    let lastGestureDir: 1 | -1 | 0 = 0;
+    let wheelAccumY = 0;
+    let hashAlignRaf = 0;
+    let isSelfJumpSync = false;
+    let activeTouch: {
+      startX: number;
+      startY: number;
+      target: EventTarget | null;
+      consumed: boolean;
+    } | null = null;
+
+    const resetGestureState = () => {
+      gestureConsumed = false;
+      wheelAccumY = 0;
+      lastGestureDir = 0;
+    };
 
     const syncHashPassive = () => {
       const stage = resolveStageIdAtScrollY(window.scrollY);
@@ -96,117 +135,160 @@ export function HybridScrollController() {
       }
     };
 
-    let hashAlignRaf = 0;
-    const handleHashChange = () => {
-      const target = parseStageHash(window.location.hash);
-      if (!target) return;
-      jumpToStageInstant(target);
-      lastReportedStage = target;
-      if (hashAlignRaf) window.cancelAnimationFrame(hashAlignRaf);
-      // Re-align after browser finishes any same-document native anchor scroll
-      hashAlignRaf = window.requestAnimationFrame(() => {
-        hashAlignRaf = 0;
-        jumpToStageInstant(target);
-        lastReportedStage = target;
-      });
-    };
-
-    window.addEventListener("hashchange", handleHashChange);
-
-    if (reducedMotion) {
-      window.addEventListener("scroll", syncHashPassive, { passive: true });
-      return () => {
-        window.removeEventListener("hashchange", handleHashChange);
-        window.removeEventListener("scroll", syncHashPassive);
-      };
-    }
-
-    const styles = getComputedStyle(document.documentElement);
-    const shutterMs = getStripeShutterTotalMs(styles);
-
-    let lockedUntilMs = 0;
-    let lastJumpTs = 0;
-    let lastWheelTs = 0;
-    let lastAbsDelta = 0;
-    let tailPeak = 0;
-    let lastScrollY = window.scrollY;
-    let activeTouch: {
-      startX: number;
-      startY: number;
-      target: EventTarget | null;
-      consumed: boolean;
-    } | null = null;
-
-    const armCooldown = (now: number, absDelta: number, durationMs: number) => {
-      lastJumpTs = now;
-      lockedUntilMs = now + durationMs;
+    const armLock = (
+      now: number,
+      dir: 1 | -1 | 0,
+      durationMs: number,
+      consumeGesture: boolean,
+    ) => {
+      lockedUntilMs = Math.max(lockedUntilMs, now + durationMs);
       lastWheelTs = now;
-      lastAbsDelta = absDelta;
-      tailPeak = Math.max(tailPeak * 0.5, absDelta);
+      wheelAccumY = 0;
+      if (dir !== 0) lastGestureDir = dir;
+      if (consumeGesture) gestureConsumed = true;
     };
 
-    const canAcceptImpulse = (now: number, absDelta: number): boolean => {
-      const quietGap = now - lastWheelTs;
-      if (now < lockedUntilMs) {
-        lastWheelTs = now;
-        lastAbsDelta = absDelta;
-        if (absDelta > tailPeak) tailPeak = absDelta;
-        return false;
-      }
-
-      if (quietGap >= QUIET_GAP_MS) {
-        tailPeak = absDelta;
-        return true;
-      }
-
-      const isRisingImpulse =
-        absDelta > Math.max(45, lastAbsDelta * 1.45, tailPeak * 0.9) &&
-        now - lastJumpTs >= shutterMs + 60;
-
-      lastWheelTs = now;
-      lastAbsDelta = absDelta;
-      if (isRisingImpulse) {
-        tailPeak = absDelta;
-        return true;
-      }
-      if (absDelta > tailPeak) tailPeak = absDelta;
-      return false;
-    };
-
-    const stepToStage = (
+    const commitStageJump = (
       targetId: StageId,
       now: number,
-      absDelta: number,
+      dir: 1 | -1 | 0,
+      durationMs = settleLockMs,
     ) => {
+      armLock(now, dir, durationMs, true);
+      lastReportedStage = targetId;
+      if (reducedMotion) {
+        programmaticGraceUntilMs = now + PROGRAMMATIC_GRACE_MS;
+        isSelfJumpSync = true;
+        try {
+          jumpToStageInstant(targetId);
+        } finally {
+          isSelfJumpSync = false;
+        }
+        lastScrollY = window.scrollY;
+        return;
+      }
       const stops = getStageStops();
       const top = getStageScrollY(targetId, stops);
-      armCooldown(now, absDelta, shutterMs);
-      lastReportedStage = targetId;
       window.scrollTo({ top, left: 0, behavior: "instant" });
+      lastScrollY = top;
       replaceStageHash(targetId);
       window.dispatchEvent(new Event("scroll"));
     };
 
+    const canStartNewWheelGesture = (now: number, dir: 1 | -1): boolean => {
+      const quietGap = now - lastWheelTs;
+      const isReversal = lastGestureDir !== 0 && dir !== lastGestureDir;
+
+      // Always wait out the active settle cooldown
+      if (now < lockedUntilMs) {
+        lastWheelTs = now;
+        wheelAccumY = 0;
+        return false;
+      }
+
+      // Previous gesture's tail is still streaming — require real quiet gap
+      // (or clear opposite-direction reversal after brief grace)
+      if (gestureConsumed) {
+        if (quietGap >= GESTURE_QUIET_GAP_MS) {
+          gestureConsumed = false;
+          wheelAccumY = 0;
+          return true;
+        }
+        if (isReversal && quietGap >= REVERSAL_GRACE_MS) {
+          gestureConsumed = false;
+          wheelAccumY = 0;
+          return true;
+        }
+        lastWheelTs = now;
+        wheelAccumY = 0;
+        return false;
+      }
+
+      // New idle gesture or direction change clears stale accumulator
+      if (quietGap >= GESTURE_QUIET_GAP_MS || isReversal) {
+        wheelAccumY = 0;
+      }
+      return true;
+    };
+
+    const handleHashChange = () => {
+      const target = parseStageHash(window.location.hash);
+      if (!target) return;
+      programmaticGraceUntilMs = performance.now() + PROGRAMMATIC_GRACE_MS;
+      jumpToStageInstant(target);
+      lastReportedStage = target;
+      lastScrollY = window.scrollY;
+      if (hashAlignRaf) window.cancelAnimationFrame(hashAlignRaf);
+      // Re-align after browser finishes any same-document native anchor scroll
+      hashAlignRaf = window.requestAnimationFrame(() => {
+        hashAlignRaf = 0;
+        programmaticGraceUntilMs = performance.now() + PROGRAMMATIC_GRACE_MS;
+        jumpToStageInstant(target);
+        lastReportedStage = target;
+        lastScrollY = window.scrollY;
+      });
+    };
+
     const handleScroll = () => {
+      if (isLoaderBlockingPage() || isRootScrollLocked()) {
+        lastScrollY = window.scrollY;
+        return;
+      }
+
+      const now = performance.now();
       const stops = getStageStops();
       const y = window.scrollY;
-      const now = performance.now();
+      const nextStage = resolveStageIdAtScrollY(y, stops);
 
-      // Detect native downward arrival crossing into #bio and lock briefly so bursts settle on #bio
+      // Leave programmatic jumps (dock multi-stage hops, hash jumps, route shutters) unobstructed
+      if (now < programmaticGraceUntilMs || isRouteShutterActive()) {
+        lastReportedStage = nextStage;
+        lastScrollY = y;
+        replaceStageHash(nextStage);
+        return;
+      }
+
+      const prevIdx = stageIndexOf(lastReportedStage);
+      const nextIdx = stageIndexOf(nextStage);
+
+      // Clamp any native scroll runaway (scrollbar drag, OS bounce, momentum) to at most 1 stage
+      if (prevIdx >= 0 && nextIdx >= 0 && Math.abs(nextIdx - prevIdx) > 1) {
+        const clampedDir: 1 | -1 = nextIdx > prevIdx ? 1 : -1;
+        const clampedStage = STAGE_IDS[prevIdx + clampedDir];
+        const clampedTop = getStageScrollY(clampedStage, stops);
+        programmaticGraceUntilMs = now + PROGRAMMATIC_GRACE_MS;
+        window.scrollTo({ top: clampedTop, left: 0, behavior: "instant" });
+        armLock(
+          now,
+          clampedDir,
+          clampedStage === "bio" ? bioSettleLockMs : settleLockMs,
+          true,
+        );
+        lastReportedStage = clampedStage;
+        lastScrollY = clampedTop;
+        replaceStageHash(clampedStage);
+        if (reducedMotion) {
+          window.dispatchEvent(new Event("portfolio:jump-sync"));
+        }
+        return;
+      }
+
+      // Detect native downward arrival crossing into #bio and lock so bursts settle on #bio
       if (lastScrollY < stops.bio - 16 && y >= stops.bio - 2) {
         if (y > stops.bio + 2) {
+          programmaticGraceUntilMs = now + PROGRAMMATIC_GRACE_MS;
           window.scrollTo({ top: stops.bio, left: 0, behavior: "instant" });
         }
-        armCooldown(now, lastAbsDelta, BIO_SETTLE_LOCK_MS);
+        armLock(now, 1, bioSettleLockMs, true);
         lastReportedStage = "bio";
+        lastScrollY = stops.bio;
         replaceStageHash("bio");
-        lastScrollY = window.scrollY;
         return;
       }
 
       // Detect upward arrival crossing from #skills into #bio and arm settle lock
       if (lastScrollY >= stops.skills - 2 && y < stops.skills - 2 && y >= stops.bio - 2) {
-        armCooldown(now, lastAbsDelta, Math.max(shutterMs, BIO_SETTLE_LOCK_MS));
+        armLock(now, -1, bioSettleLockMs, true);
       }
 
       lastScrollY = window.scrollY;
@@ -215,13 +297,15 @@ export function HybridScrollController() {
 
     const handleWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) return;
-      if (isRootScrollLocked() || isLoaderBlockingPage()) return;
+      if (isRootScrollLocked() || isLoaderBlockingPage() || isRouteShutterActive()) {
+        return;
+      }
       if (isEditableOrModalTarget(event.target)) return;
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
 
       const deltaY = normalizeWheelDeltaY(event);
       const absDelta = Math.abs(deltaY);
-      if (absDelta < MIN_WHEEL_DELTA_PX) return;
+      if (absDelta === 0) return;
 
       const dir: 1 | -1 = deltaY > 0 ? 1 : -1;
       const now = performance.now();
@@ -230,19 +314,23 @@ export function HybridScrollController() {
 
       // Inside Hero -> Bio native scrub zone
       if (y < stops.bio - 2) {
-        // Prevent a single massive flick inside Hero from blowing past #bio into #skills
-        if (dir > 0 && y + deltaY >= stops.bio) {
+        // Keep consuming momentum if a previous gesture just landed or locked
+        if (gestureConsumed && now < lockedUntilMs) {
           event.preventDefault();
-          window.scrollTo({ top: stops.bio, left: 0, behavior: "instant" });
-          lastReportedStage = "bio";
-          lastScrollY = stops.bio;
-          replaceStageHash("bio");
-          window.dispatchEvent(new Event("scroll"));
-          armCooldown(now, absDelta, BIO_SETTLE_LOCK_MS);
+          lastWheelTs = now;
           return;
         }
+        // Prevent a strong downward flick inside Hero from blowing past #bio into #skills
+        if (dir > 0 && y + deltaY >= stops.bio - 2) {
+          event.preventDefault();
+          commitStageJump("bio", now, 1, bioSettleLockMs);
+          return;
+        }
+        // Clear consumed state once quiet gap elapsed inside Hero scrub zone
+        if (gestureConsumed && now - lastWheelTs >= GESTURE_QUIET_GAP_MS) {
+          gestureConsumed = false;
+        }
         lastWheelTs = now;
-        lastAbsDelta = absDelta;
         return;
       }
 
@@ -258,36 +346,47 @@ export function HybridScrollController() {
         if (dir < 0 && y > stops.connect + 2) return;
       }
 
-      // Bio seam: scrolling upward hands back to native scrubbing into Hero once inertia clears
+      // Bio seam: scrolling upward hands back to native scrubbing into Hero only once gesture resets
       if (currentId === "bio" && dir < 0) {
-        if (
-          now < lockedUntilMs ||
-          (now - lastWheelTs < QUIET_GAP_MS &&
-            absDelta <= Math.max(45, lastAbsDelta * 1.45, tailPeak * 0.9))
-        ) {
+        if (!canStartNewWheelGesture(now, dir)) {
           event.preventDefault();
-          lastWheelTs = now;
-          lastAbsDelta = absDelta;
           return;
         }
+        // Hold sub-threshold ticks while checking intentional pull-back into Hero
+        wheelAccumY += deltaY;
         lastWheelTs = now;
-        lastAbsDelta = absDelta;
+        lastGestureDir = dir;
+        if (absDelta < MIN_WHEEL_DELTA_PX && Math.abs(wheelAccumY) < WHEEL_STEP_THRESHOLD_PX) {
+          event.preventDefault();
+          return;
+        }
+        if (reducedMotion) {
+          event.preventDefault();
+          commitStageJump("start", now, -1, settleLockMs);
+          return;
+        }
+        wheelAccumY = 0;
         return;
       }
 
-      // Boundary clamps
+      // Discrete stage boundary (always prevent native runaway scroll)
+      event.preventDefault();
+
       const nextIdx = currentIdx + dir;
       if (nextIdx < 1 || nextIdx >= STAGE_IDS.length) {
-        event.preventDefault();
         lastWheelTs = now;
-        lastAbsDelta = absDelta;
         return;
       }
 
-      event.preventDefault();
-      if (!canAcceptImpulse(now, absDelta)) return;
+      if (!canStartNewWheelGesture(now, dir)) return;
 
-      stepToStage(STAGE_IDS[nextIdx], now, absDelta);
+      wheelAccumY += deltaY;
+      lastWheelTs = now;
+      lastGestureDir = dir;
+
+      if (Math.abs(wheelAccumY) < WHEEL_STEP_THRESHOLD_PX) return;
+
+      commitStageJump(STAGE_IDS[nextIdx], now, dir, settleLockMs);
     };
 
     const handleTouchStart = (event: TouchEvent) => {
@@ -295,7 +394,9 @@ export function HybridScrollController() {
         activeTouch = null;
         return;
       }
-      if (isRootScrollLocked() || isLoaderBlockingPage()) return;
+      if (isRootScrollLocked() || isLoaderBlockingPage() || isRouteShutterActive()) {
+        return;
+      }
       if (isEditableOrModalTarget(event.target)) return;
       const touch = event.touches[0];
       activeTouch = {
@@ -308,7 +409,9 @@ export function HybridScrollController() {
 
     const handleTouchMove = (event: TouchEvent) => {
       if (!activeTouch || event.touches.length !== 1) return;
-      if (isRootScrollLocked() || isLoaderBlockingPage()) return;
+      if (isRootScrollLocked() || isLoaderBlockingPage() || isRouteShutterActive()) {
+        return;
+      }
 
       const touch = event.touches[0];
       const dx = activeTouch.startX - touch.clientX;
@@ -317,31 +420,56 @@ export function HybridScrollController() {
       if (Math.abs(dy) < 4) return;
 
       const dir: 1 | -1 = dy > 0 ? 1 : -1;
+      const now = performance.now();
       const stops = getStageStops();
       const y = window.scrollY;
 
-      // Native scrub inside Hero <-> Bio (unless swiping down from Bio to Skills)
-      if (y < stops.bio - 2) return;
+      // Inside Hero <-> Bio scrub zone: cap hard downward flicks at #bio
+      if (y < stops.bio - 2) {
+        if (activeTouch.consumed || now < lockedUntilMs) {
+          event.preventDefault();
+          return;
+        }
+        if (dir > 0 && (y + dy >= stops.bio - 2 || (Math.abs(dy) >= TOUCH_SWIPE_THRESHOLD_PX && y >= stops.bio * 0.45))) {
+          event.preventDefault();
+          activeTouch.consumed = true;
+          commitStageJump("bio", now, 1, bioSettleLockMs);
+          return;
+        }
+        return;
+      }
+
       if (canNestedContainerScroll(activeTouch.target, dir)) return;
 
       const currentId = resolveStageIdAtScrollY(y, stops);
-      if (currentId === "bio" && dir < 0) return;
       if (currentId === "connect") {
         if (dir > 0 && y < stops.maxScroll - 2) return;
         if (dir < 0 && y > stops.connect + 2) return;
       }
 
+      // Bio upward seam: wait for settle lock before handing back to Hero scrub
+      if (currentId === "bio" && dir < 0) {
+        if (activeTouch.consumed || now < lockedUntilMs) {
+          event.preventDefault();
+          return;
+        }
+        if (reducedMotion && Math.abs(dy) >= TOUCH_SWIPE_THRESHOLD_PX) {
+          event.preventDefault();
+          activeTouch.consumed = true;
+          commitStageJump("start", now, -1, settleLockMs);
+        }
+        return;
+      }
+
       event.preventDefault();
       if (activeTouch.consumed || Math.abs(dy) < TOUCH_SWIPE_THRESHOLD_PX) return;
-
-      const now = performance.now();
       if (now < lockedUntilMs) return;
 
       const nextIdx = stageIndexOf(currentId) + dir;
       if (nextIdx < 1 || nextIdx >= STAGE_IDS.length) return;
 
       activeTouch.consumed = true;
-      stepToStage(STAGE_IDS[nextIdx], now, Math.abs(dy));
+      commitStageJump(STAGE_IDS[nextIdx], now, dir, settleLockMs);
     };
 
     const handleTouchEnd = () => {
@@ -350,11 +478,12 @@ export function HybridScrollController() {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (isRootScrollLocked() || isLoaderBlockingPage()) return;
+      if (isRootScrollLocked() || isLoaderBlockingPage() || isRouteShutterActive()) {
+        return;
+      }
 
       const key = event.key;
       if (isEditableOrModalTarget(event.target)) {
-        // Prevent non-scrolling inputs/textareas from bubbling PageUp/PageDown to window scroll
         if (
           (key === "PageUp" || key === "PageDown") &&
           !canNestedContainerScroll(event.target, key === "PageDown" ? 1 : -1)
@@ -373,18 +502,27 @@ export function HybridScrollController() {
 
       const stops = getStageStops();
       const y = window.scrollY;
+      const now = performance.now();
 
       if (key === "Home") {
         event.preventDefault();
+        if (event.repeat) return;
+        programmaticGraceUntilMs = now + PROGRAMMATIC_GRACE_MS;
         jumpToStageInstant("start");
         lastReportedStage = "start";
+        lastScrollY = window.scrollY;
+        resetGestureState();
         return;
       }
 
       if (key === "End") {
         event.preventDefault();
+        if (event.repeat) return;
+        programmaticGraceUntilMs = now + PROGRAMMATIC_GRACE_MS;
         jumpToStageInstant("connect");
         lastReportedStage = "connect";
+        lastScrollY = window.scrollY;
+        resetGestureState();
         return;
       }
 
@@ -399,46 +537,60 @@ export function HybridScrollController() {
       const currentId = resolveStageIdAtScrollY(y, stops);
       const currentIdx = stageIndexOf(currentId);
 
-      // Keep Hero <-> Bio native for upward keys on Bio, but clamp downward keys that would skip #bio
+      // Inside #start: downward PageDown/Space/ArrowDown clamps at #bio, never skipping past it
       if (currentId === "start") {
-        if (dir > 0 && (key === "PageDown" || key === " ")) {
-          const stepPx = window.innerHeight * 0.875;
-          if (y + stepPx >= stops.bio) {
+        if (dir > 0) {
+          if (event.repeat && now < lockedUntilMs) {
             event.preventDefault();
-            stepToStage("bio", performance.now(), 120);
+            return;
+          }
+          const stepPx = key === "ArrowDown" ? 100 : window.innerHeight * 0.875;
+          if (reducedMotion || y + stepPx >= stops.bio - 2) {
+            event.preventDefault();
+            if (event.repeat || now < lockedUntilMs) return;
+            commitStageJump("bio", now, 1, bioSettleLockMs);
           }
         }
         return;
       }
-      if (currentId === "bio" && dir < 0) {
-        if (performance.now() < lockedUntilMs) {
-          event.preventDefault();
-        }
-        return;
-      }
+
       if (canNestedContainerScroll(event.target, dir)) return;
       if (currentId === "connect") {
         if (dir > 0 && y < stops.maxScroll - 2) return;
         if (dir < 0 && y > stops.connect + 2) return;
       }
 
+      // Upward from #bio: block auto-repeat/settle bursts; reduced-motion snaps to #start
+      if (currentId === "bio" && dir < 0) {
+        if (event.repeat || now < lockedUntilMs) {
+          event.preventDefault();
+          return;
+        }
+        if (reducedMotion) {
+          event.preventDefault();
+          commitStageJump("start", now, -1, settleLockMs);
+        }
+        return;
+      }
+
+      event.preventDefault();
+      if (event.repeat || now < lockedUntilMs) return;
+
       const nextIdx = currentIdx + dir;
       if (nextIdx < 1 || nextIdx >= STAGE_IDS.length) return;
 
-      const now = performance.now();
-      event.preventDefault();
-      if (now < lockedUntilMs) return;
-
-      stepToStage(STAGE_IDS[nextIdx], now, 120);
+      commitStageJump(STAGE_IDS[nextIdx], now, dir, settleLockMs);
     };
 
     const handleJumpSync = () => {
+      const now = performance.now();
       const stage = resolveStageIdAtScrollY(window.scrollY);
+      programmaticGraceUntilMs = now + PROGRAMMATIC_GRACE_MS;
       lastReportedStage = stage;
       lastScrollY = window.scrollY;
+      if (isSelfJumpSync) return;
       lockedUntilMs = 0;
-      tailPeak = 0;
-      lastAbsDelta = 0;
+      resetGestureState();
     };
 
     const handleResize = () => {
@@ -450,12 +602,14 @@ export function HybridScrollController() {
         return;
       }
       if (Math.abs(window.scrollY - targetTop) > 4) {
+        programmaticGraceUntilMs = performance.now() + PROGRAMMATIC_GRACE_MS;
         window.scrollTo({ top: targetTop, left: 0, behavior: "instant" });
         lastScrollY = targetTop;
         window.dispatchEvent(new Event("portfolio:jump-sync"));
       }
     };
 
+    window.addEventListener("hashchange", handleHashChange);
     window.addEventListener("scroll", handleScroll, { passive: true });
     window.addEventListener("resize", handleResize, { passive: true });
     window.addEventListener("wheel", handleWheel, { passive: false });
