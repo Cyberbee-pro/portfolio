@@ -34,6 +34,13 @@ import {
   acquireScrollLock,
   releaseAllScrollLocks,
 } from "@/lib/scroll-lock";
+import {
+  consumePendingReturnStage,
+  getStageScrollY,
+  getStageStops,
+  parseStageHash,
+  type StageId,
+} from "@/lib/stage-registry";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -95,6 +102,7 @@ export function HeroRevealStage({
   const bioHostRef = useRef<HTMLDivElement | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
   const returningToStartRef = useRef(false);
+  const initialStageRef = useRef<StageId | null>(null);
 
   const canTriggerRecon = isScreenActive && !isNextPageActive;
   if (canTriggerRecon !== prevCanTriggerRecon) {
@@ -219,30 +227,26 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    let isReturningToStart = false;
-    try {
-      const returnTarget = window.sessionStorage.getItem(
-        "portfolio:return-target"
-      );
-      if (returnTarget === "hero" || returnTarget === "projects") {
-        window.sessionStorage.removeItem("portfolio:return-target");
-        isReturningToStart = true;
-      }
-    } catch {
-      isReturningToStart = false;
-    }
+    const hashStage = parseStageHash(window.location.hash);
+    const pendingStage = consumePendingReturnStage();
+    const initialStage = hashStage ?? pendingStage;
+    const bypassLoader = initialStage !== null;
 
-    returningToStartRef.current = isReturningToStart;
+    returningToStartRef.current = bypassLoader;
+    initialStageRef.current = initialStage;
 
     if ("scrollRestoration" in window.history) {
       window.history.scrollRestoration = "manual";
     }
 
-    if (isReturningToStart) {
+    if (bypassLoader && initialStage) {
       hasExpandedRef.current = true;
       isCompiledRef.current = true;
       targetProgressRef.current = 100;
-      scrollProgressRef.current = 0;
+      const stops = getStageStops();
+      const targetTop = getStageScrollY(initialStage, stops);
+      scrollProgressRef.current =
+        initialStage === "start" ? 0 : 1;
 
       if (runnerRef.current) {
         runnerRef.current.dataset.done = "true";
@@ -259,7 +263,7 @@ export function HeroRevealStage({
       }
 
       releaseAllScrollLocks();
-      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      window.scrollTo({ top: targetTop, left: 0, behavior: "instant" });
 
       queueMicrotask(() => {
         setHeroRevealed(true);
@@ -394,7 +398,7 @@ export function HeroRevealStage({
   }, [runHeroExpansion]);
 
   // Phase 3: Passive scroll listener + damped rAF scroll interpolation
-  useEffect(() => {
+  useLayoutEffect(() => {
     const runwayEl = runwayRef.current;
     const copyGroupEl = copyGroupRef.current;
     const screenShellEl = screenShellRef.current;
@@ -424,38 +428,33 @@ export function HeroRevealStage({
     const wipeTotalMs = reducedMotion
       ? 0
       : getStripeShutterTotalMs(rootStyles);
-    const entrySpan = Math.max(
-      0.1,
-      readCssFloat(rootStyles, "--hero-entry-span", 0.25),
-    );
-    const bioSwapStart = readCssFloat(rootStyles, "--hero-bio-swap-start", 0.295);
-    const bioSwapSpan = Math.max(
-      0.05,
-      readCssFloat(rootStyles, "--hero-bio-swap-span", 0.105),
-    );
-    const skillsStart = readCssFloat(rootStyles, "--skills-runway-start", 0.25);
-    const skillsSpan = Math.max(
-      0.05,
-      readCssFloat(rootStyles, "--skills-runway-span", 0.25),
-    );
-    const projectsStart = readCssFloat(
-      rootStyles,
-      "--projects-runway-start",
-      0.5,
-    );
-    const projectsSpan = Math.max(
-      0.05,
-      readCssFloat(rootStyles, "--projects-runway-span", 0.25),
-    );
+    let stops = getStageStops();
+    let entrySpan = stops.entryEndRatio;
+    let bioSwapStart = stops.bioSwapStartRatio;
+    let bioSwapSpan = stops.bioSwapSpanRatio;
+    let skillsStart = stops.skillsStartRatio;
+    let skillsSpan = stops.skillsSpanRatio;
+    let projectsStart = stops.projectsStartRatio;
+    let projectsSpan = stops.projectsSpanRatio;
+    const refreshStops = () => {
+      stops = getStageStops();
+      entrySpan = stops.entryEndRatio;
+      bioSwapStart = stops.bioSwapStartRatio;
+      bioSwapSpan = stops.bioSwapSpanRatio;
+      skillsStart = stops.skillsStartRatio;
+      skillsSpan = stops.skillsSpanRatio;
+      projectsStart = stops.projectsStartRatio;
+      projectsSpan = stops.projectsSpanRatio;
+    };
     const wipeThreshold = Math.min(
       1,
       Math.max(0.05, readCssFloat(rootStyles, "--stage-shutter-threshold", 1)),
     );
     const wipeHysteresis = Math.min(
-      0.2,
+      0.25,
       Math.max(
-        0.005,
-        readCssFloat(rootStyles, "--stage-shutter-hysteresis", 0.025),
+        0.02,
+        readCssFloat(rootStyles, "--stage-shutter-hysteresis", 0.08),
       ),
     );
 
@@ -609,7 +608,9 @@ export function HeroRevealStage({
         projectsPageShellEl.dataset.active = next ? "true" : "false";
         projectsPageShellEl.style.pointerEvents = next ? "auto" : "none";
         projectsPageShellEl.inert = !next;
-        if (!next) {
+        if (next && immediate) {
+          projectsPageShellEl.dataset.instantReveal = "true";
+        } else if (!next) {
           delete projectsPageShellEl.dataset.instantReveal;
         }
         if (next !== isProjectsActiveRef.current) {
@@ -718,29 +719,33 @@ export function HeroRevealStage({
     intersectionObserver.observe(runwayEl);
 
     const resizeObserver = new ResizeObserver(() => {
+      refreshStops();
       syncScrollTarget();
     });
     resizeObserver.observe(runwayEl);
 
     let returnAlignRaf = 0;
-    if (returningToStartRef.current) {
-      const snapToStart = () => {
+    const initialStage = initialStageRef.current;
+    if (returningToStartRef.current && initialStage) {
+      const snapToInitial = () => {
         releaseAllScrollLocks();
-        scrollProgressRef.current = 0;
+        refreshStops();
+        const targetTop = getStageScrollY(initialStage, stops);
         window.scrollTo({
-          top: 0,
+          top: targetTop,
           left: 0,
           behavior: "instant",
         });
-        targetScroll = 0;
-        smoothedScroll = 0;
-        applyScrollProgress(0, true);
+        targetScroll = computeScrollProgress();
+        smoothedScroll = targetScroll;
+        applyScrollProgress(targetScroll, true);
       };
-      snapToStart();
-      // Re-align once next frame settles so browser scroll restoration cannot pull away from top
+      snapToInitial();
+      // Re-align once next frame settles so browser scroll restoration cannot pull away
       returnAlignRaf = window.requestAnimationFrame(() => {
-        snapToStart();
+        snapToInitial();
         returningToStartRef.current = false;
+        initialStageRef.current = null;
       });
     } else {
       targetScroll = computeScrollProgress();
@@ -856,7 +861,7 @@ export function HeroRevealStage({
         />
       </div>
 
-      <div ref={runwayRef} className="hero-scroll-runway">
+      <div id="start" ref={runwayRef} className="hero-scroll-runway">
         <section
           aria-label="Portfolio introduction"
           className="hero-sticky-viewport"
@@ -950,6 +955,7 @@ export function HeroRevealStage({
 
           <div
             ref={screenShellRef}
+            id="bio"
             data-crt-screen-shell
             data-active="false"
             data-exiting="false"

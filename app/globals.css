@@ -108,19 +108,15 @@
   --glyph-crest: var(--accent-pink);
   --glyph-cell: 15;
 
-  /* Uniform stage dwell & shutter tokens (6 stages: Hero -> Bio -> Skills -> Projects -> Certificates -> Connect) */
-  --stage-dwell-vh: 135;
-  --stage-dwell: 135dvh;
-  --scroll-runway-height: calc(100dvh + var(--stage-dwell) * 4);
-  --hero-entry-span: 0.25;
-  --hero-bio-swap-start: 0.295;
-  --hero-bio-swap-span: 0.105;
-  --skills-runway-start: 0.25;
-  --skills-runway-span: 0.25;
-  --projects-runway-start: 0.5;
-  --projects-runway-span: 0.25;
+  /* Hybrid scroll runway (Option 5): native Hero->Bio scrub + compact discrete stage anchors */
+  --hero-entry-vh: 135;
+  --hero-scrub-vh: 160;
+  --stage-anchor-vh: 25;
+  --hero-scrub-height: 160dvh;
+  --stage-anchor: 25dvh;
+  --scroll-runway-height: calc(100dvh + var(--hero-scrub-height) + var(--stage-anchor) * 3);
   --stage-shutter-threshold: 1;
-  --stage-shutter-hysteresis: 0.025;
+  --stage-shutter-hysteresis: 0.08;
 
   /* Shared 10-stripe bottom-up shutter timing & stacking tokens */
   --stripe-count: 10;
@@ -1110,12 +1106,12 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   pointer-events: auto;
 }
 
-/* Overlapping uniform sticky runway between ProjectsSection and CertificatesSection */
+/* Overlapping compact anchor runway between ProjectsSection and CertificatesSection */
 .cert-boundary-runway {
   position: relative;
   width: 100%;
   margin-top: -100dvh;
-  height: calc(var(--stage-dwell) + 100dvh);
+  height: calc(var(--stage-anchor) + 100dvh);
   background-color: transparent;
   pointer-events: none;
 }

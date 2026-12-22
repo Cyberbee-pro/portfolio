@@ -121,11 +121,11 @@ export function AllCertificatesView({
 
   const handleBackToPortfolio = () => {
     try {
-      window.sessionStorage.setItem("portfolio:return-target", "hero");
+      window.sessionStorage.setItem("portfolio:return-target", "certificates");
     } catch {
       // Proceed cleanly even when storage is restricted
     }
-    navigateWithExit("/", "reverse");
+    navigateWithExit("/#certificates", "reverse");
   };
 
   const gridColumnsClass =

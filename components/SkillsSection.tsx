@@ -317,6 +317,7 @@ export function SkillsSection({
   return (
     <div
       ref={stageRef}
+      id="skills"
       data-skills-section
       className={cn("skills-stage", className)}
     >

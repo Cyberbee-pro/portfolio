@@ -12,6 +12,7 @@ import {
 } from "@/lib/contact";
 import { GridPulse } from "@/components/ui/grid-pulse";
 import { readCssFloat } from "@/components/ui/PixelSkillsBanner";
+import { jumpToStageInstant } from "@/lib/stage-registry";
 import {
   GithubIcon,
   LinkedinBoxLineIcon,
@@ -356,55 +357,7 @@ export function ConnectFooterSection({
   }, [resume.url, resume.fileName, downloading]);
 
   const handleJump = useCallback((target: JumpTarget) => {
-    const scrollRunway = document.querySelector<HTMLElement>(".hero-scroll-runway");
-    const certRunway = document.querySelector<HTMLElement>(
-      "[data-cert-boundary-runway]",
-    );
-    const connectRunway = document.querySelector<HTMLElement>(
-      "[data-connect-boundary-runway]",
-    );
-
-    const styles = getComputedStyle(document.documentElement);
-    const heroMaxScroll = scrollRunway
-      ? Math.max(0, scrollRunway.offsetHeight - window.innerHeight)
-      : 0;
-    const skillsStart = readCssFloat(styles, "--skills-runway-start", 0.25);
-    const skillsSpan = readCssFloat(styles, "--skills-runway-span", 0.25);
-    const projectsStart = readCssFloat(styles, "--projects-runway-start", 0.5);
-    const projectsSpan = readCssFloat(styles, "--projects-runway-span", 0.25);
-    const threshold = Math.min(
-      1,
-      Math.max(0.05, readCssFloat(styles, "--stage-shutter-threshold", 1)),
-    );
-
-    let top = 0;
-    if (target === "start") {
-      top = 0;
-    } else if (target === "skills") {
-      top = Math.min(
-        heroMaxScroll,
-        Math.ceil(heroMaxScroll * (skillsStart + skillsSpan * threshold)) + 2,
-      );
-    } else if (target === "projects") {
-      top = Math.min(
-        heroMaxScroll,
-        Math.ceil(heroMaxScroll * (projectsStart + projectsSpan * threshold)) + 2,
-      );
-    } else if (target === "certificates" && certRunway) {
-      top = Math.max(
-        0,
-        Math.ceil(certRunway.getBoundingClientRect().top + window.scrollY) + 1,
-      );
-    } else if (target === "connect" && connectRunway) {
-      top = Math.max(
-        0,
-        Math.ceil(connectRunway.getBoundingClientRect().top + window.scrollY) + 1,
-      );
-    }
-
-    window.scrollTo({ top, left: 0, behavior: "instant" });
-    window.dispatchEvent(new Event("portfolio:jump-sync"));
-    window.dispatchEvent(new Event("scroll"));
+    jumpToStageInstant(target);
   }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {

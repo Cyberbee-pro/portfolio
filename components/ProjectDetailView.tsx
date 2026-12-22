@@ -233,13 +233,13 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
           ? "all-projects"
           : "home";
       if (resolvedOrigin === "home") {
-        window.sessionStorage.setItem("portfolio:return-target", "hero");
+        window.sessionStorage.setItem("portfolio:return-target", "projects");
       }
     } catch {
       // Proceed cleanly even when storage is restricted
     }
     navigateWithShutter(
-      resolvedOrigin === "all-projects" ? "/projects" : "/",
+      resolvedOrigin === "all-projects" ? "/projects" : "/#projects",
       "reverse",
     );
   };

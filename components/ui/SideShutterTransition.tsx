@@ -17,6 +17,7 @@ import {
   StripeShutter,
   getStripeShutterTotalMs,
 } from "@/components/ui/StripeShutter";
+import { parseStageHash } from "@/lib/stage-registry";
 
 export type ShutterDirection = "forward" | "reverse";
 type ShutterPhase = "idle" | "priming" | "closing" | "loading" | "opening";
@@ -212,14 +213,40 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
       ).matches;
 
       clearTimers();
-      router.prefetch(href);
-
       const cleanTarget = normalizePathname(href);
+      const hashIdx = href.indexOf("#");
+      const hashStage =
+        hashIdx >= 0 ? parseStageHash(href.slice(hashIdx)) : null;
+
+      router.prefetch(cleanTarget);
+
+      if (hashStage) {
+        try {
+          window.sessionStorage.setItem("portfolio:return-target", hashStage);
+        } catch {
+          // Proceed cleanly even when storage is restricted
+        }
+      }
+
       pendingPathRef.current = href;
       isRouteReadyRef.current = currentPathRef.current === cleanTarget;
       minHoldDoneRef.current = false;
       isOpeningScheduledRef.current = false;
       reducedModeRef.current = reduced;
+
+      const navigateTarget = () => {
+        if (currentPathRef.current === cleanTarget && hashStage) {
+          try {
+            window.history.replaceState(null, "", `#${hashStage}`);
+          } catch {
+            // Ignore restricted history contexts
+          }
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          isRouteReadyRef.current = true;
+          return;
+        }
+        router.push(href, { scroll: false });
+      };
 
       const styles = getComputedStyle(document.documentElement);
 
@@ -231,7 +258,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
 
         const enterLoadingId = window.setTimeout(() => {
           setPhaseTracked("loading");
-          router.push(href, { scroll: false });
+          navigateTarget();
 
           const minHoldId = window.setTimeout(() => {
             minHoldDoneRef.current = true;
@@ -264,7 +291,7 @@ export function SideShutterProvider({ children }: { children: ReactNode }) {
 
           const enterLoadingId = window.setTimeout(() => {
             setPhaseTracked("loading");
-            router.push(href, { scroll: false });
+            navigateTarget();
 
             const minHoldId = window.setTimeout(() => {
               minHoldDoneRef.current = true;

@@ -12,6 +12,7 @@ import { CertificatesToConnectShutter } from "@/components/CertificatesToConnect
 import { ConfigErrorScreen } from "@/components/ConfigErrorScreen";
 import { ConnectFooterSection } from "@/components/ConnectFooterSection";
 import { HeroRevealStage } from "@/components/HeroRevealStage";
+import { HybridScrollController } from "@/components/HybridScrollController";
 import { ProjectsToCertificatesShutter } from "@/components/ProjectsToCertificatesShutter";
 import { StageDwellBar } from "@/components/ui/StageDwellBar";
 import { HeroBurinHatch } from "@/components/ui/hero-burin-hatch";
@@ -62,6 +63,7 @@ async function PortfolioEntry() {
           copyrightYear={copyrightYear}
         />
       </CertificatesToConnectShutter>
+      <HybridScrollController />
       <StageDwellBar />
     </main>
   );

@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { getStageStops, resolveStageIdAtScrollY } from "@/lib/stage-registry";
 
 /**
- * Minimal flat bottom-edge `2px` hairline indicator tracking scroll progress
- * (`0 -> 1`) through the current home-page stage runway before the next
- * 10-stripe shutter fires. Hidden on `#connect` and under reduced motion.
+ * Minimal flat bottom-edge `2px` hairline indicator:
+ * - Continuous `0 -> 1` progress across the natively scrubbed `Hero -> Bio` range.
+ * - Discrete stage step progress (`1/4 -> 4/4`) across `Bio -> Certificates`.
+ * - Hidden on `#connect`, during initial loader, and under `prefers-reduced-motion: reduce`.
  */
 export function StageDwellBar() {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -31,63 +33,29 @@ export function StageDwellBar() {
         return;
       }
 
-      const heroRunway =
-        document.querySelector<HTMLElement>(".hero-scroll-runway");
-      const certRunway = document.querySelector<HTMLElement>(
-        "[data-cert-boundary-runway]",
-      );
-      const connectRunway = document.querySelector<HTMLElement>(
-        "[data-connect-boundary-runway]",
-      );
-
-      if (!heroRunway) {
-        trackEl.dataset.visible = "false";
-        return;
-      }
-
+      const stops = getStageStops();
       const scrollY = Math.max(0, window.scrollY);
-      const vh = Math.max(1, window.innerHeight);
-      const heroMaxScroll = Math.max(1, heroRunway.offsetHeight - vh);
-      const stageDwellPx = heroMaxScroll / 4;
+      const stage = resolveStageIdAtScrollY(scrollY, stops);
 
-      const certTop = certRunway
-        ? Math.round(certRunway.getBoundingClientRect().top + scrollY)
-        : heroMaxScroll;
-      const connectTop = connectRunway
-        ? Math.round(connectRunway.getBoundingClientRect().top + scrollY)
-        : certTop + stageDwellPx;
-
-      // Hide on #connect (final stop)
-      if (scrollY >= connectTop - 2) {
+      if (stage === "connect") {
         trackEl.dataset.visible = "false";
-        fillEl.style.transform = "scaleX(1)";
         trackEl.dataset.stage = "connect";
         trackEl.dataset.progress = "1.0000";
+        fillEl.style.transform = "scaleX(1)";
         return;
       }
 
-      let stage = "hero";
       let progress = 0;
-
-      if (scrollY >= certTop - 2) {
-        stage = "certificates";
-        const certSpan = Math.max(1, connectTop - certTop);
-        progress = Math.min(1, Math.max(0, (scrollY - certTop) / certSpan));
-      } else {
-        const clampedY = Math.min(heroMaxScroll, Math.max(0, scrollY));
-        const stageIdx = Math.min(
-          3,
-          Math.floor(clampedY / Math.max(1, stageDwellPx)),
-        );
-        const stageNames = ["hero", "bio", "skills", "projects"] as const;
-        stage = stageNames[stageIdx] ?? "hero";
-        progress = Math.min(
-          1,
-          Math.max(
-            0,
-            (clampedY - stageIdx * stageDwellPx) / Math.max(1, stageDwellPx),
-          ),
-        );
+      if (stage === "start") {
+        progress = Math.min(1, Math.max(0, scrollY / Math.max(1, stops.bio)));
+      } else if (stage === "bio") {
+        progress = 0.25;
+      } else if (stage === "skills") {
+        progress = 0.5;
+      } else if (stage === "projects") {
+        progress = 0.75;
+      } else if (stage === "certificates") {
+        progress = 1;
       }
 
       trackEl.dataset.visible = "true";
@@ -97,9 +65,7 @@ export function StageDwellBar() {
     };
 
     const loaderEl = document.querySelector<HTMLElement>("[data-loader-runner]");
-    const loaderObserver = loaderEl
-      ? new MutationObserver(update)
-      : null;
+    const loaderObserver = loaderEl ? new MutationObserver(update) : null;
     if (loaderEl && loaderObserver) {
       loaderObserver.observe(loaderEl, {
         attributes: true,
@@ -125,7 +91,7 @@ export function StageDwellBar() {
       ref={trackRef}
       data-stage-dwell-bar
       data-visible="false"
-      data-stage="hero"
+      data-stage="start"
       data-progress="0"
       aria-hidden="true"
       className="stage-dwell-bar"

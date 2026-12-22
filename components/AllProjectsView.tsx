@@ -120,11 +120,11 @@ export function AllProjectsView({ projects }: AllProjectsViewProps) {
 
   const handleBackToPortfolio = () => {
     try {
-      window.sessionStorage.setItem("portfolio:return-target", "hero");
+      window.sessionStorage.setItem("portfolio:return-target", "projects");
     } catch {
       // Proceed cleanly even when storage is restricted
     }
-    navigateWithExit("/", "reverse");
+    navigateWithExit("/#projects", "reverse");
   };
 
   const handleSelectProject = useCallback(

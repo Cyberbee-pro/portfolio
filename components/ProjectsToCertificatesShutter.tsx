@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { readCssFloat } from "@/components/ui/PixelSkillsBanner";
 import {
   StripeShutter,
@@ -23,7 +23,7 @@ export function ProjectsToCertificatesShutter({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const wipeRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const runwayEl = runwayRef.current;
     const shellEl = shellRef.current;
     const wipeEl = wipeRef.current;
@@ -53,17 +53,17 @@ export function ProjectsToCertificatesShutter({
 
     const styles = getComputedStyle(document.documentElement);
     const wipeTotalMs = getStripeShutterTotalMs(styles);
-    const dwellRatio =
-      Math.max(100, readCssFloat(styles, "--stage-dwell-vh", 135)) / 100;
+    const anchorRatio =
+      Math.max(10, readCssFloat(styles, "--stage-anchor-vh", 25)) / 100;
     const hysteresis = Math.min(
-      0.2,
-      Math.max(0.005, readCssFloat(styles, "--stage-shutter-hysteresis", 0.025)),
+      0.25,
+      Math.max(0.02, readCssFloat(styles, "--stage-shutter-hysteresis", 0.08)),
     );
 
     const getUpThresholdPx = () =>
       Math.max(
-        12,
-        Math.round(Math.max(1, window.innerHeight) * dwellRatio * hysteresis),
+        14,
+        Math.round(Math.max(1, window.innerHeight) * anchorRatio * hysteresis),
       );
 
     let isWipeTriggered = false;
