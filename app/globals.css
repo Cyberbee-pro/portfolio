@@ -132,7 +132,7 @@
   --cert-page-z: 50;
   --connect-shutter-z: 55;
   --connect-page-z: 60;
-  --dwell-bar-height: 2px;
+  --dwell-bar-height: 4px;
   --dwell-bar-z: 65;
   --connect-grid-density: 2.2;
   --connect-heading-size: clamp(1.75rem, 4.2vw, var(--projects-heading-size));
@@ -667,12 +667,13 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   pointer-events: none;
 }
 
-/* Minimal flat bottom-edge stage dwell hairline indicator */
+/* Minimal flat top-edge stage dwell hairline indicator */
 .stage-dwell-bar {
   position: fixed;
+  top: 0;
+  bottom: auto;
   left: 0;
   right: 0;
-  bottom: 0;
   z-index: var(--dwell-bar-z);
   height: var(--dwell-bar-height);
   background-color: var(--border-subtle);

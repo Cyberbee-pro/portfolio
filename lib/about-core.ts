@@ -1068,7 +1068,7 @@ function parseCertificateEntries(
   return parsed;
 }
 
-const SERVER_CACHE_TTL_MS = 60_000;
+const SERVER_CACHE_TTL_MS = 0;
 const globalForCache = globalThis as typeof globalThis & {
   __aboutCoreServerCache?: Map<string, { value: unknown; expiresAt: number }>;
 };
@@ -1077,6 +1077,7 @@ const serverCache =
   (globalForCache.__aboutCoreServerCache = new Map());
 
 function readServerCache<T>(key: string): T | null {
+  if (SERVER_CACHE_TTL_MS <= 0) return null;
   const entry = serverCache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
@@ -1087,6 +1088,7 @@ function readServerCache<T>(key: string): T | null {
 }
 
 function writeServerCache<T>(key: string, value: T): void {
+  if (SERVER_CACHE_TTL_MS <= 0) return;
   serverCache.set(key, {
     value,
     expiresAt: Date.now() + SERVER_CACHE_TTL_MS,

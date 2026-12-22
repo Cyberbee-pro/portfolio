@@ -230,7 +230,8 @@ export function HeroRevealStage({
     const hashStage = parseStageHash(window.location.hash);
     const pendingStage = consumePendingReturnStage();
     const initialStage = hashStage ?? pendingStage;
-    const bypassLoader = initialStage !== null;
+    const bypassLoader =
+      pendingStage !== null || (hashStage !== null && hashStage !== "start");
 
     returningToStartRef.current = bypassLoader;
     initialStageRef.current = initialStage;
