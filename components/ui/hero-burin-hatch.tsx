@@ -48,6 +48,11 @@ function readBurinMotionConfig() {
       48,
       Math.round(readCssFloat(styles, "--crt-pfp-pixel-grid", 88)),
     ),
+    crtBulge: readCssFloat(styles, "--crt-pfp-bulge", 0.3),
+    crtScanlinePitch: Math.max(
+      1,
+      readCssFloat(styles, "--crt-pfp-scanline-pitch", 1.5),
+    ),
     crtSettleMs: readCssFloat(styles, "--crt-pfp-settle-ms", 220),
     circleClipClosed:
       styles.getPropertyValue("--burin-circle-clip-closed").trim() ||
@@ -83,11 +88,83 @@ function cleanCopy(text: string): string {
   return text.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
 }
 
+const ASCII_GRID_COLS = 28;
+const ASCII_GRID_ROWS = 28;
+const ASCII_LIGHT_GLYPHS = [".", ":", "~"];
+const ASCII_MID_GLYPHS = ["+", "=", "%"];
+const ASCII_DENSE_GLYPHS = ["#", "@"];
+const ASCII_EVENT_MIN_MS = 18000;
+const ASCII_EVENT_JITTER_MS = 4000;
+const ASCII_STEP_INTERVAL_MS = 84; // ~12 fps hold mutation (no harsh strobing)
+const ASCII_MAX_BLOBS = 2;
+
+type AsciiBlob = {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  phase1: number;
+  phase2: number;
+  spawnMs: number;
+  spreadMs: number;
+  holdMs: number;
+  dissolveMs: number;
+  seed: number;
+};
+
+// Perimeter anchors outside the protected eye/face region so blobs never cover the eyes
+const ASCII_ANCHORS: ReadonlyArray<{ cx: number; cy: number }> = [
+  { cx: 5.2, cy: 13.5 },
+  { cx: 22.8, cy: 12.8 },
+  { cx: 6.4, cy: 21.8 },
+  { cx: 21.4, cy: 21.6 },
+  { cx: 7.2, cy: 6.0 },
+  { cx: 20.8, cy: 6.4 },
+];
+
+function createAsciiBlob(
+  anchor: { cx: number; cy: number },
+  isLarge: boolean,
+  nowMs: number,
+  seed: number,
+): AsciiBlob {
+  const spreadMs = 550 + Math.random() * 230;
+  const dissolveMs = 650 + Math.random() * 230;
+  const totalTargetMs = 3200 + Math.random() * 2600;
+  const holdMs = Math.max(1800, totalTargetMs - spreadMs - dissolveMs);
+  return {
+    cx: anchor.cx + (Math.random() - 0.5) * 1.2,
+    cy: anchor.cy + (Math.random() - 0.5) * 1.2,
+    rx: isLarge ? 3.8 + Math.random() * 1.4 : 2.1 + Math.random() * 0.8,
+    ry: isLarge ? 2.7 + Math.random() * 0.9 : 1.6 + Math.random() * 0.5,
+    phase1: Math.random() * Math.PI * 2,
+    phase2: Math.random() * Math.PI * 2,
+    spawnMs: nowMs,
+    spreadMs,
+    holdMs,
+    dissolveMs,
+    seed,
+  };
+}
+
+function hashCell(col: number, row: number, tick: number, seed: number): number {
+  let n = col * 374761393 + row * 668265263 + tick * 2147483647 + seed * 1274126177;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function isProtectedFaceCell(col: number, row: number): boolean {
+  const nx = (col + 0.5) / ASCII_GRID_COLS;
+  const ny = (row + 0.5) / ASCII_GRID_ROWS;
+  return nx >= 0.28 && nx <= 0.72 && ny >= 0.26 && ny <= 0.62;
+}
+
 /**
  * Retro CRT pixel lens rendering the live full-RGB portrait through a sharp
- * low-res offscreen mosaic buffer (`imageSmoothingEnabled = false`), subtle
- * scanlines, RGB phosphor aperture grille, curved glass sheen/vignette,
- * restrained rim chromatic split, and a compositor-only phosphor refresh sweep.
+ * barrel-distorted low-res mosaic buffer (`imageSmoothingEnabled = false`),
+ * 2x-denser curved scanlines, RGB phosphor aperture grille, glass curvature
+ * sheen/vignette with rim chromatic split, compositor-only refresh sweep, and
+ * organic ASCII signal-fault blobs (max 2: 1 small + 1 larger, ~3/min, 3-6s).
  * Pauses completely offscreen / off `#bio` and under `prefers-reduced-motion: reduce`.
  */
 function CrtPixelPortraitLens({
@@ -105,10 +182,15 @@ function CrtPixelPortraitLens({
 }) {
   const lensRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scanlineCanvasRef = useRef<HTMLCanvasElement>(null);
+  const asciiCanvasRef = useRef<HTMLCanvasElement>(null);
   const [fallbackVisible, setFallbackVisible] = useState(false);
 
+  // Lifecycle: active flag, settle flicker, and organic ASCII corruption blob scheduler
   useEffect(() => {
     const lensEl = lensRef.current;
+    const asciiCanvas = asciiCanvasRef.current;
+    const asciiCtx = asciiCanvas?.getContext("2d") ?? null;
     if (!lensEl) return;
 
     const shellHost = lensEl.closest<HTMLElement>("[data-crt-screen-shell]");
@@ -119,13 +201,230 @@ function CrtPixelPortraitLens({
     ).matches;
     const { crtSettleMs } = readBurinMotionConfig();
 
+    const readAsciiColors = () => {
+      const s = getComputedStyle(document.documentElement);
+      return {
+        bg: s.getPropertyValue("--crt-pfp-ascii-bg").trim(),
+        glyph: s.getPropertyValue("--crt-pfp-ascii-glyph").trim(),
+        hot: s.getPropertyValue("--crt-pfp-ascii-hot").trim(),
+        chromaR: s.getPropertyValue("--crt-pfp-ascii-chroma-r").trim(),
+        chromaC: s.getPropertyValue("--crt-pfp-ascii-chroma-c").trim(),
+      };
+    };
+
+    let colors = readAsciiColors();
     let visible = true;
+    let disposed = false;
     let settleTimer = 0;
+    let scheduleTimer = 0;
+    let stepTimer = 0;
+    let tickCount = 0;
+    let seedCounter = 1;
+    let activeBlobs: AsciiBlob[] = [];
+    let isActive = false;
+
+    const clearAsciiCanvas = () => {
+      if (!asciiCanvas || !asciiCtx) return;
+      asciiCtx.clearRect(0, 0, asciiCanvas.width, asciiCanvas.height);
+    };
+
+    const stopCorruption = () => {
+      if (scheduleTimer) {
+        window.clearTimeout(scheduleTimer);
+        scheduleTimer = 0;
+      }
+      if (stepTimer) {
+        window.clearTimeout(stepTimer);
+        stepTimer = 0;
+      }
+      activeBlobs = [];
+      lensEl.dataset.crtBlobCount = "0";
+      clearAsciiCanvas();
+    };
+
+    const renderBlobs = (nowMs: number) => {
+      if (!asciiCanvas || !asciiCtx) return;
+      const cssW = asciiCanvas.clientWidth;
+      const cssH = asciiCanvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (asciiCanvas.width !== pw || asciiCanvas.height !== ph) {
+        asciiCanvas.width = pw;
+        asciiCanvas.height = ph;
+      }
+      asciiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      asciiCtx.clearRect(0, 0, cssW, cssH);
+
+      const cellW = cssW / ASCII_GRID_COLS;
+      const cellH = cssH / ASCII_GRID_ROWS;
+      const fontPx = Math.max(8, Math.round(cellH * 0.94));
+      asciiCtx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      asciiCtx.textAlign = "center";
+      asciiCtx.textBaseline = "middle";
+
+      const surviving: AsciiBlob[] = [];
+      for (const blob of activeBlobs) {
+        const age = nowMs - blob.spawnMs;
+        const total = blob.spreadMs + blob.holdMs + blob.dissolveMs;
+        if (age < 0 || age >= total) continue;
+        surviving.push(blob);
+
+        let envelope = 1;
+        let jitterAmp = 0.6;
+        if (age < blob.spreadMs) {
+          const t = age / blob.spreadMs;
+          envelope = 1 - Math.pow(1 - t, 2);
+          jitterAmp = 1.6 * (1 - t * 0.4);
+        } else if (age > blob.spreadMs + blob.holdMs) {
+          const t = (age - blob.spreadMs - blob.holdMs) / blob.dissolveMs;
+          envelope = Math.max(0, 1 - Math.pow(t, 1.4));
+          jitterAmp = 1.2 * envelope;
+        }
+
+        if (envelope <= 0.04) continue;
+        const maxRow = Math.min(
+          ASCII_GRID_ROWS - 1,
+          Math.ceil(blob.cy + blob.ry * 1.4),
+        );
+        const minRow = Math.max(0, Math.floor(blob.cy - blob.ry * 1.4));
+        const maxCol = Math.min(
+          ASCII_GRID_COLS - 1,
+          Math.ceil(blob.cx + blob.rx * 1.4),
+        );
+        const minCol = Math.max(0, Math.floor(blob.cx - blob.rx * 1.4));
+
+        for (let row = minRow; row <= maxRow; row++) {
+          const rowJitter =
+            (hashCell(row, 0, tickCount, blob.seed) - 0.5) * 2 * jitterAmp;
+          for (let col = minCol; col <= maxCol; col++) {
+            if (isProtectedFaceCell(col, row)) continue;
+
+            // Keep inside circular CRT glass lens
+            const nx = ((col + 0.5) / ASCII_GRID_COLS) * 2 - 1;
+            const ny = ((row + 0.5) / ASCII_GRID_ROWS) * 2 - 1;
+            if (nx * nx + ny * ny > 0.94) continue;
+
+            const dx = (col - blob.cx) / blob.rx;
+            const dy = (row - blob.cy) / blob.ry;
+            const theta = Math.atan2(dy, dx);
+            const organicRim =
+              0.78 +
+              0.22 * Math.sin(3 * theta + blob.phase1) +
+              0.14 * Math.cos(5 * theta + blob.phase2);
+            const dist = Math.hypot(dx, dy) / (organicRim * envelope);
+            if (dist > 1) continue;
+
+            const rVal = hashCell(col, row, tickCount, blob.seed);
+            const density = 1 - dist;
+            let glyph: string;
+            let isHot = false;
+            if (density < 0.34) {
+              glyph = ASCII_LIGHT_GLYPHS[Math.floor(rVal * ASCII_LIGHT_GLYPHS.length)];
+            } else if (density < 0.68) {
+              glyph = ASCII_MID_GLYPHS[Math.floor(rVal * ASCII_MID_GLYPHS.length)];
+            } else {
+              glyph = ASCII_DENSE_GLYPHS[Math.floor(rVal * ASCII_DENSE_GLYPHS.length)];
+              isHot = rVal > 0.58;
+            }
+
+            const px = col * cellW + cellW * 0.5 + rowJitter;
+            const py = row * cellH + cellH * 0.5;
+            const cellAlpha = Math.min(1, density * 1.45) * envelope;
+
+            asciiCtx.globalAlpha = Math.min(0.88, cellAlpha * 0.8);
+            asciiCtx.fillStyle = colors.bg;
+            asciiCtx.fillRect(col * cellW + rowJitter, row * cellH, cellW + 0.5, cellH + 0.5);
+
+            // Subtle red/cyan chroma edge split on outer fringe pixels
+            if (density < 0.52) {
+              asciiCtx.globalAlpha = cellAlpha * 0.72;
+              asciiCtx.fillStyle = colors.chromaR;
+              asciiCtx.fillText(glyph, px - 1.5, py);
+              asciiCtx.fillStyle = colors.chromaC;
+              asciiCtx.fillText(glyph, px + 1.5, py);
+            }
+
+            asciiCtx.globalAlpha = cellAlpha;
+            asciiCtx.fillStyle = isHot ? colors.hot : colors.glyph;
+            asciiCtx.fillText(glyph, px, py);
+          }
+        }
+      }
+
+      asciiCtx.globalAlpha = 1;
+      activeBlobs = surviving;
+      lensEl.dataset.crtBlobCount = String(activeBlobs.length);
+    };
+
+    const runStepLoop = () => {
+      stepTimer = 0;
+      if (disposed || !isActive || activeBlobs.length === 0) {
+        if (activeBlobs.length === 0) clearAsciiCanvas();
+        return;
+      }
+      tickCount++;
+      renderBlobs(performance.now());
+      if (activeBlobs.length > 0) {
+        stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
+      } else {
+        clearAsciiCanvas();
+      }
+    };
+
+    const spawnBurst = () => {
+      if (disposed || !isActive) return;
+      colors = readAsciiColors();
+      const nowMs = performance.now();
+      const availableSlots = ASCII_MAX_BLOBS - activeBlobs.length;
+      if (availableSlots > 0) {
+        const shuffled = [...ASCII_ANCHORS].sort(() => Math.random() - 0.5);
+        const firstAnchor = shuffled[0];
+        const secondAnchor = shuffled.find(
+          (a) => Math.hypot(a.cx - firstAnchor.cx, a.cy - firstAnchor.cy) > 10,
+        );
+        const wantsPair = availableSlots >= 2 && secondAnchor && Math.random() < 0.8;
+        if (wantsPair && secondAnchor) {
+          // Strict pair: 1 small + 1 noticeably larger blob
+          activeBlobs.push(createAsciiBlob(firstAnchor, false, nowMs, seedCounter++));
+          activeBlobs.push(createAsciiBlob(secondAnchor, true, nowMs + 140, seedCounter++));
+        } else {
+          activeBlobs.push(
+            createAsciiBlob(firstAnchor, Math.random() < 0.55, nowMs, seedCounter++),
+          );
+        }
+        lensEl.dataset.crtBlobCount = String(activeBlobs.length);
+        renderBlobs(nowMs);
+        if (!stepTimer) {
+          stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
+        }
+      }
+      scheduleNextBurst();
+    };
+
+    const scheduleNextBurst = () => {
+      if (scheduleTimer) window.clearTimeout(scheduleTimer);
+      if (disposed || !isActive) return;
+      const delayMs = ASCII_EVENT_MIN_MS + Math.random() * ASCII_EVENT_JITTER_MS;
+      scheduleTimer = window.setTimeout(() => {
+        scheduleTimer = 0;
+        spawnBurst();
+      }, delayMs);
+    };
 
     const syncActive = () => {
-      const active =
+      const nextActive =
         !reduced && visible && !document.hidden && isShellActive();
-      lensEl.dataset.crtActive = active ? "true" : "false";
+      if (nextActive === isActive) return;
+      isActive = nextActive;
+      lensEl.dataset.crtActive = nextActive ? "true" : "false";
+      if (nextActive) {
+        scheduleNextBurst();
+      } else {
+        stopCorruption();
+      }
     };
 
     const handleSettle = () => {
@@ -161,7 +460,9 @@ function CrtPixelPortraitLens({
     syncActive();
 
     return () => {
+      disposed = true;
       if (settleTimer) window.clearTimeout(settleTimer);
+      stopCorruption();
       io.disconnect();
       shellObserver?.disconnect();
       shellHost?.removeEventListener("burin:light-sweep", handleSettle);
@@ -169,6 +470,63 @@ function CrtPixelPortraitLens({
     };
   }, []);
 
+  // Curved tighter scanlines drawn once on resize (works identically under reduced motion)
+  useEffect(() => {
+    const scanCanvas = scanlineCanvasRef.current;
+    const ctx = scanCanvas?.getContext("2d");
+    if (!scanCanvas || !ctx) return;
+
+    const drawCurvedScanlines = () => {
+      const cssW = scanCanvas.clientWidth;
+      const cssH = scanCanvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const styles = getComputedStyle(document.documentElement);
+      const { crtBulge, crtScanlinePitch } = readBurinMotionConfig();
+      const scanColor = styles.getPropertyValue("--crt-pfp-scanline").trim();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (scanCanvas.width !== pw || scanCanvas.height !== ph) {
+        scanCanvas.width = pw;
+        scanCanvas.height = ph;
+      }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+      ctx.strokeStyle = scanColor;
+      ctx.lineWidth = Math.max(0.65, crtScanlinePitch * 0.45);
+
+      const cx = cssW * 0.5;
+      const cy = cssH * 0.5;
+      const radius = Math.min(cx, cy);
+      const pitch = Math.max(1.25, crtScanlinePitch);
+      const bowFactor = crtBulge * 0.36;
+      const segments = 24;
+
+      for (let rowPx = -radius * 1.15; rowPx <= radius * 1.15; rowPx += pitch) {
+        const y0 = rowPx / radius;
+        ctx.beginPath();
+        for (let i = 0; i <= segments; i++) {
+          const xn = (i / segments) * 2 - 1;
+          // Convex glass bowing: center bends outward from equator, edges tuck toward rim
+          const yCurved = y0 * (1 + bowFactor * (1 - xn * xn));
+          const px = cx + xn * radius;
+          const py = cy + yCurved * radius;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    };
+
+    const ro = new ResizeObserver(drawCurvedScanlines);
+    ro.observe(scanCanvas);
+    drawCurvedScanlines();
+    return () => ro.disconnect();
+  }, []);
+
+  // Full-RGB barrel-distorted pixel mosaic portrait (`imageSmoothingEnabled = false`)
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
@@ -177,12 +535,54 @@ function CrtPixelPortraitLens({
     let disposed = false;
     let objectUrl: string | null = null;
     let sourceImg: HTMLImageElement | null = null;
-    const { crtPixelGrid } = readBurinMotionConfig();
+    const { crtPixelGrid, crtBulge } = readBurinMotionConfig();
+
     const offscreen = document.createElement("canvas");
     offscreen.width = crtPixelGrid;
     offscreen.height = crtPixelGrid;
     const offCtx = offscreen.getContext("2d");
-    if (!offCtx) return;
+
+    const warpedCanvas = document.createElement("canvas");
+    warpedCanvas.width = crtPixelGrid;
+    warpedCanvas.height = crtPixelGrid;
+    const warpedCtx = warpedCanvas.getContext("2d");
+    if (!offCtx || !warpedCtx) return;
+
+    const applyBarrelWarp = () => {
+      const srcData = offCtx.getImageData(0, 0, crtPixelGrid, crtPixelGrid);
+      const dstData = warpedCtx.createImageData(crtPixelGrid, crtPixelGrid);
+      const src = srcData.data;
+      const dst = dstData.data;
+      const n = crtPixelGrid;
+      const k = crtBulge;
+      const edgeScale = 1 / (1 + k * 0.98);
+
+      for (let dy = 0; dy < n; dy++) {
+        const ny = ((dy + 0.5) / n) * 2 - 1;
+        for (let dx = 0; dx < n; dx++) {
+          const nx = ((dx + 0.5) / n) * 2 - 1;
+          const r2 = nx * nx + ny * ny;
+          const warp = (1 + k * r2) * edgeScale;
+          const sx = nx * warp;
+          const sy = ny * warp;
+          const outIdx = (dy * n + dx) * 4;
+
+          if (sx < -1 || sx > 1 || sy < -1 || sy > 1) {
+            dst[outIdx + 3] = 0;
+            continue;
+          }
+
+          const ix = Math.min(n - 1, Math.max(0, Math.round((sx * 0.5 + 0.5) * (n - 1))));
+          const iy = Math.min(n - 1, Math.max(0, Math.round((sy * 0.5 + 0.5) * (n - 1))));
+          const inIdx = (iy * n + ix) * 4;
+          dst[outIdx] = src[inIdx];
+          dst[outIdx + 1] = src[inIdx + 1];
+          dst[outIdx + 2] = src[inIdx + 2];
+          dst[outIdx + 3] = src[inIdx + 3];
+        }
+      }
+      warpedCtx.putImageData(dstData, 0, 0);
+    };
 
     const drawPixelated = () => {
       if (disposed || !sourceImg) return;
@@ -202,7 +602,6 @@ function CrtPixelPortraitLens({
       const nh = sourceImg.naturalHeight;
       if (nw <= 0 || nh <= 0) return;
 
-      // Center-crop source image to square before downsampling for crisp uniform pixel blocks
       const side = Math.min(nw, nh);
       const sx = (nw - side) * 0.5;
       const sy = (nh - side) * 0.5;
@@ -222,9 +621,11 @@ function CrtPixelPortraitLens({
         crtPixelGrid,
       );
 
+      applyBarrelWarp();
+
       ctx.clearRect(0, 0, pw, ph);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(offscreen, 0, 0, pw, ph);
+      ctx.drawImage(warpedCanvas, 0, 0, pw, ph);
     };
 
     const loadPortrait = async () => {
@@ -269,6 +670,7 @@ function CrtPixelPortraitLens({
       data-crt-pfp-lens
       data-crt-active="false"
       data-crt-settle="false"
+      data-crt-blob-count="0"
       className="crt-pfp-lens relative h-full w-full"
     >
       <div
@@ -307,7 +709,8 @@ function CrtPixelPortraitLens({
           </>
         )}
       </div>
-      <div
+      <canvas
+        ref={scanlineCanvasRef}
         aria-hidden="true"
         data-crt-scanlines
         className="crt-pfp-scanlines absolute inset-0 z-10 rounded-[var(--radius-circle)]"
@@ -316,6 +719,12 @@ function CrtPixelPortraitLens({
         aria-hidden="true"
         data-crt-grille
         className="crt-pfp-grille absolute inset-0 z-20 rounded-[var(--radius-circle)]"
+      />
+      <canvas
+        ref={asciiCanvasRef}
+        aria-hidden="true"
+        data-crt-ascii-canvas
+        className="crt-pfp-ascii absolute inset-0 z-[25] rounded-[var(--radius-circle)]"
       />
       <div
         aria-hidden="true"
