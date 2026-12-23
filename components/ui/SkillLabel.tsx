@@ -13,6 +13,7 @@ export interface SkillLabelProps
   mirrored?: boolean;
   active?: boolean;
   block?: boolean;
+  accent?: "pink" | "cyan";
   as?: "div" | "button" | "span";
   type?: "button" | "submit" | "reset";
   fgClassName?: string;
@@ -30,6 +31,7 @@ export function SkillLabel({
   mirrored = false,
   active = false,
   block = false,
+  accent = "pink",
   as = "div",
   type = "button",
   className,
@@ -47,7 +49,7 @@ export function SkillLabel({
     <>
       <span
         aria-hidden="true"
-        className="inline-block size-2 shrink-0 bg-[var(--accent-pink)]"
+        className="inline-block size-2 shrink-0 bg-[var(--skill-accent,var(--accent-pink))]"
       />
       {paddedIndex && (
         <span className="font-mono text-[length:var(--skill-index-size)] font-normal leading-none tracking-[0.04em] text-[var(--text-muted)] [font-variant-numeric:tabular-nums]">
@@ -67,6 +69,7 @@ export function SkillLabel({
     "data-mirrored": mirrored ? "true" : undefined,
     "data-active": active ? "true" : undefined,
     "data-block": block ? "true" : undefined,
+    "data-accent": accent !== "pink" ? accent : undefined,
     "data-interactive": isInteractive ? "true" : undefined,
   };
 

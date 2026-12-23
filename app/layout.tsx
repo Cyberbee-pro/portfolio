@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Pixelify_Sans, Space_Grotesk } from "next/font/google";
+import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { TabPresenceHead } from "@/components/TabPresenceHead";
 import { SideShutterProvider } from "@/components/ui/SideShutterTransition";
 import "./globals.css";
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${pixelifySans.variable} ${spaceGrotesk.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-[var(--bg-canvas)] font-sans text-[var(--ink-primary)]">
+        <ServiceWorkerRegister />
         <TabPresenceHead />
         <SideShutterProvider>{children}</SideShutterProvider>
       </body>

@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
     "animejs": "^5.0.0",
     "framer-motion": "^15.0.2",
     "next": "16.5.0",

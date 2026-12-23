@@ -20,13 +20,27 @@ import { HoloMosaic } from "@/components/ui/HoloMosaic";
 import { ProjectsSection } from "@/components/ProjectsSection";
 import { SkillsSection } from "@/components/SkillsSection";
 import { VisitorReconModal } from "@/components/ui/VisitorReconModal";
-import { readCssDurationMs } from "@/components/ui/PixelSkillsBanner";
+import {
+  readCssDurationMs,
+  readCssFloat,
+} from "@/components/ui/PixelSkillsBanner";
 import { ProgressLoaderReadout } from "@/components/ui/RouteProgressLoader";
+import {
+  StripeShutter,
+  getStripeShutterTotalMs,
+} from "@/components/ui/StripeShutter";
 import { persistPortfolioCache } from "@/lib/portfolio-cache";
 import {
   acquireScrollLock,
   releaseAllScrollLocks,
 } from "@/lib/scroll-lock";
+import {
+  consumePendingReturnStage,
+  getStageScrollY,
+  getStageStops,
+  parseStageHash,
+  type StageId,
+} from "@/lib/stage-registry";
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -87,7 +101,8 @@ export function HeroRevealStage({
   const [prevCanTriggerRecon, setPrevCanTriggerRecon] = useState(false);
   const bioHostRef = useRef<HTMLDivElement | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
-  const returningToProjectsRef = useRef(false);
+  const returningToStartRef = useRef(false);
+  const initialStageRef = useRef<StageId | null>(null);
 
   const canTriggerRecon = isScreenActive && !isNextPageActive;
   if (canTriggerRecon !== prevCanTriggerRecon) {
@@ -212,34 +227,30 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    let isReturningToProjects = false;
-    try {
-      if (window.sessionStorage.getItem("portfolio:return-target") === "projects") {
-        window.sessionStorage.removeItem("portfolio:return-target");
-        isReturningToProjects = true;
-      }
-    } catch {
-      isReturningToProjects = false;
-    }
+    const hashStage = parseStageHash(window.location.hash);
+    const pendingStage = consumePendingReturnStage();
+    const initialStage = hashStage ?? pendingStage;
+    const bypassLoader =
+      pendingStage !== null || (hashStage !== null && hashStage !== "start");
 
-    returningToProjectsRef.current = isReturningToProjects;
+    returningToStartRef.current = bypassLoader;
+    initialStageRef.current = initialStage;
 
     if ("scrollRestoration" in window.history) {
       window.history.scrollRestoration = "manual";
     }
 
-    if (isReturningToProjects) {
+    if (bypassLoader && initialStage) {
       hasExpandedRef.current = true;
       isCompiledRef.current = true;
       targetProgressRef.current = 100;
+      const stops = getStageStops();
+      const targetTop = getStageScrollY(initialStage, stops);
+      scrollProgressRef.current =
+        initialStage === "start" ? 0 : 1;
 
       if (runnerRef.current) {
         runnerRef.current.dataset.done = "true";
-      }
-      if (projectsPageShellRef.current) {
-        projectsPageShellRef.current.dataset.instantReveal = "true";
-        projectsPageShellRef.current.dataset.active = "true";
-        projectsPageShellRef.current.style.pointerEvents = "auto";
       }
       const revealEls = [
         frameRef.current,
@@ -253,6 +264,7 @@ export function HeroRevealStage({
       }
 
       releaseAllScrollLocks();
+      window.scrollTo({ top: targetTop, left: 0, behavior: "instant" });
 
       queueMicrotask(() => {
         setHeroRevealed(true);
@@ -304,7 +316,7 @@ export function HeroRevealStage({
   }, []);
 
   useLayoutEffect(() => {
-    if (!isLoaderBlocking || returningToProjectsRef.current) return;
+    if (!isLoaderBlocking || returningToStartRef.current) return;
     return acquireScrollLock({ pinToTop: true });
   }, [isLoaderBlocking]);
 
@@ -387,7 +399,7 @@ export function HeroRevealStage({
   }, [runHeroExpansion]);
 
   // Phase 3: Passive scroll listener + damped rAF scroll interpolation
-  useEffect(() => {
+  useLayoutEffect(() => {
     const runwayEl = runwayRef.current;
     const copyGroupEl = copyGroupRef.current;
     const screenShellEl = screenShellRef.current;
@@ -414,17 +426,38 @@ export function HeroRevealStage({
     ).matches;
 
     const rootStyles = getComputedStyle(document.documentElement);
-    const parseCssMs = (token: string) => {
-      const raw = rootStyles.getPropertyValue(token).trim();
-      const value = Number.parseFloat(raw);
-      if (!Number.isFinite(value)) return 0;
-      return raw.endsWith("ms") ? value : raw.endsWith("s") ? value * 1000 : value;
-    };
     const wipeTotalMs = reducedMotion
       ? 0
-      : parseCssMs("--page-wipe-lead-delay-ms") +
-        parseCssMs("--page-wipe-delay-ms") +
-        parseCssMs("--page-wipe-ms");
+      : getStripeShutterTotalMs(rootStyles);
+    let stops = getStageStops();
+    let entrySpan = stops.entryEndRatio;
+    let bioSwapStart = stops.bioSwapStartRatio;
+    let bioSwapSpan = stops.bioSwapSpanRatio;
+    let skillsStart = stops.skillsStartRatio;
+    let skillsSpan = stops.skillsSpanRatio;
+    let projectsStart = stops.projectsStartRatio;
+    let projectsSpan = stops.projectsSpanRatio;
+    const refreshStops = () => {
+      stops = getStageStops();
+      entrySpan = stops.entryEndRatio;
+      bioSwapStart = stops.bioSwapStartRatio;
+      bioSwapSpan = stops.bioSwapSpanRatio;
+      skillsStart = stops.skillsStartRatio;
+      skillsSpan = stops.skillsSpanRatio;
+      projectsStart = stops.projectsStartRatio;
+      projectsSpan = stops.projectsSpanRatio;
+    };
+    const wipeThreshold = Math.min(
+      1,
+      Math.max(0.05, readCssFloat(rootStyles, "--stage-shutter-threshold", 1)),
+    );
+    const wipeHysteresis = Math.min(
+      0.25,
+      Math.max(
+        0.02,
+        readCssFloat(rootStyles, "--stage-shutter-hysteresis", 0.08),
+      ),
+    );
 
     let targetScroll = 0;
     let smoothedScroll = 0;
@@ -456,10 +489,28 @@ export function HeroRevealStage({
     };
 
     const applyScrollProgress = (p: number, immediate = false) => {
-      const entryProgress = Math.min(1, Math.max(0, p / 0.38));
-      const bioSwapProgress = Math.min(1, Math.max(0, (p - 0.4) / 0.14));
-      const nextPageProgress = Math.min(1, Math.max(0, (p - 0.56) / 0.12));
-      const projectsProgress = Math.min(1, Math.max(0, (p - 0.84) / 0.16));
+      const pRaw = immediate ? p : targetScroll;
+      const entryProgress = Math.min(1, Math.max(0, p / entrySpan));
+      const bioSwapProgress = Math.min(
+        1,
+        Math.max(0, (p - bioSwapStart) / bioSwapSpan),
+      );
+      const nextPageProgress = Math.min(
+        1,
+        Math.max(0, (p - skillsStart) / skillsSpan),
+      );
+      const projectsProgress = Math.min(
+        1,
+        Math.max(0, (p - projectsStart) / projectsSpan),
+      );
+      const nextPageProgressRaw = Math.min(
+        1,
+        Math.max(0, (pRaw - skillsStart) / skillsSpan),
+      );
+      const projectsProgressRaw = Math.min(
+        1,
+        Math.max(0, (pRaw - projectsStart) / projectsSpan),
+      );
       scrollProgressRef.current = entryProgress;
 
       const exitT = Math.min(1, Math.max(0, entryProgress / 0.45));
@@ -478,15 +529,23 @@ export function HeroRevealStage({
         isScreenActiveRef.current = isShellActive;
         setIsScreenActive(isShellActive);
       }
-      const isExitingToNext = nextPageProgress >= 0.25;
-      const isExitingToProjects = projectsProgress >= 0.25;
+      const isExitingToNext = immediate
+        ? nextPageProgressRaw >= wipeThreshold - 0.0005
+        : isWipeTriggered
+          ? nextPageProgressRaw >= wipeThreshold - wipeHysteresis
+          : nextPageProgressRaw >= wipeThreshold - 0.0005;
+      const isExitingToProjects = immediate
+        ? projectsProgressRaw >= wipeThreshold - 0.0005
+        : isProjectsWipeTriggered
+          ? projectsProgressRaw >= wipeThreshold - wipeHysteresis
+          : projectsProgressRaw >= wipeThreshold - 0.0005;
       if (isExitingToProjects !== isSkillsExitingRef.current) {
         isSkillsExitingRef.current = isExitingToProjects;
         setIsSkillsExiting(isExitingToProjects);
       }
 
-      const activeStart = 0.38 * 0.85;
-      const depthSpan = Math.max(0.01, 0.56 - activeStart);
+      const activeStart = entrySpan * 0.85;
+      const depthSpan = Math.max(0.01, skillsStart - activeStart);
       const depthProgress = isShellActive
         ? Math.min(1, Math.max(0, (p - activeStart) / depthSpan))
         : 0;
@@ -514,6 +573,7 @@ export function HeroRevealStage({
         nextPageShellEl.dataset.active = next ? "true" : "false";
         nextPageShellEl.style.pointerEvents =
           next && !isExitingToProjects ? "auto" : "none";
+        nextPageShellEl.inert = !next || isExitingToProjects;
         if (next !== isNextPageActiveRef.current) {
           isNextPageActiveRef.current = next;
           setIsNextPageActive(next);
@@ -524,21 +584,34 @@ export function HeroRevealStage({
         isWipeTriggered = isExitingToNext;
         clearNextPageTimer();
 
-        if (isExitingToNext) {
-          if (wipeTotalMs <= 0 || immediate) {
+        if (immediate) {
+          pageWipeEl.dataset.shutterCover = "false";
+          setNextPageState(isExitingToNext);
+        } else if (isExitingToNext) {
+          if (wipeTotalMs <= 0) {
+            pageWipeEl.dataset.shutterCover = "false";
             setNextPageState(true);
           } else {
+            pageWipeEl.dataset.shutterCover = "true";
             nextPageTimerId = window.setTimeout(() => {
               nextPageTimerId = null;
               if (!isWipeTriggered) return;
               setNextPageState(true);
+              pageWipeEl.dataset.shutterCover = "false";
             }, wipeTotalMs);
           }
         } else {
+          pageWipeEl.dataset.shutterCover = "true";
           setNextPageState(false);
+          nextPageTimerId = window.setTimeout(() => {
+            nextPageTimerId = null;
+            if (isWipeTriggered) return;
+            pageWipeEl.dataset.shutterCover = "false";
+          }, wipeTotalMs);
         }
       } else if (isNextPageActiveRef.current) {
         nextPageShellEl.style.pointerEvents = isExitingToProjects ? "none" : "auto";
+        nextPageShellEl.inert = isExitingToProjects;
       }
 
       projectsWipeEl.dataset.wipeActive = isExitingToProjects ? "true" : "false";
@@ -547,7 +620,10 @@ export function HeroRevealStage({
       const setProjectsPageState = (next: boolean) => {
         projectsPageShellEl.dataset.active = next ? "true" : "false";
         projectsPageShellEl.style.pointerEvents = next ? "auto" : "none";
-        if (!next) {
+        projectsPageShellEl.inert = !next;
+        if (next && immediate) {
+          projectsPageShellEl.dataset.instantReveal = "true";
+        } else if (!next) {
           delete projectsPageShellEl.dataset.instantReveal;
         }
         if (next !== isProjectsActiveRef.current) {
@@ -560,18 +636,30 @@ export function HeroRevealStage({
         isProjectsWipeTriggered = isExitingToProjects;
         clearProjectsPageTimer();
 
-        if (isExitingToProjects) {
-          if (wipeTotalMs <= 0 || immediate) {
+        if (immediate) {
+          projectsWipeEl.dataset.shutterCover = "false";
+          setProjectsPageState(isExitingToProjects);
+        } else if (isExitingToProjects) {
+          if (wipeTotalMs <= 0) {
+            projectsWipeEl.dataset.shutterCover = "false";
             setProjectsPageState(true);
           } else {
+            projectsWipeEl.dataset.shutterCover = "true";
             projectsPageTimerId = window.setTimeout(() => {
               projectsPageTimerId = null;
               if (!isProjectsWipeTriggered) return;
               setProjectsPageState(true);
+              projectsWipeEl.dataset.shutterCover = "false";
             }, wipeTotalMs);
           }
         } else {
+          projectsWipeEl.dataset.shutterCover = "true";
           setProjectsPageState(false);
+          projectsPageTimerId = window.setTimeout(() => {
+            projectsPageTimerId = null;
+            if (isProjectsWipeTriggered) return;
+            projectsWipeEl.dataset.shutterCover = "false";
+          }, wipeTotalMs);
         }
       }
 
@@ -611,6 +699,24 @@ export function HeroRevealStage({
         applyScrollProgress(smoothedScroll);
         return;
       }
+      // Keep discrete stage shutters responsive on the exact scroll event
+      const nextRaw = Math.min(
+        1,
+        Math.max(0, (targetScroll - skillsStart) / skillsSpan),
+      );
+      const projRaw = Math.min(
+        1,
+        Math.max(0, (targetScroll - projectsStart) / projectsSpan),
+      );
+      const nextCrossing = isWipeTriggered
+        ? nextRaw < wipeThreshold - wipeHysteresis
+        : nextRaw >= wipeThreshold - 0.0005;
+      const projCrossing = isProjectsWipeTriggered
+        ? projRaw < wipeThreshold - wipeHysteresis
+        : projRaw >= wipeThreshold - 0.0005;
+      if (nextCrossing || projCrossing) {
+        applyScrollProgress(smoothedScroll);
+      }
       if (!document.hidden && isRunwayInView && scrollRafId === null) {
         scrollRafId = window.requestAnimationFrame(tickScroll);
       }
@@ -638,30 +744,33 @@ export function HeroRevealStage({
     intersectionObserver.observe(runwayEl);
 
     const resizeObserver = new ResizeObserver(() => {
+      refreshStops();
       syncScrollTarget();
     });
     resizeObserver.observe(runwayEl);
 
     let returnAlignRaf = 0;
-    if (returningToProjectsRef.current) {
-      const snapToProjects = () => {
+    const initialStage = initialStageRef.current;
+    if (returningToStartRef.current && initialStage) {
+      const snapToInitial = () => {
         releaseAllScrollLocks();
-        const maxScroll = Math.max(1, runwayEl.offsetHeight - window.innerHeight);
-        const projectsEntryP = 0.96;
+        refreshStops();
+        const targetTop = getStageScrollY(initialStage, stops);
         window.scrollTo({
-          top: Math.round(maxScroll * projectsEntryP),
+          top: targetTop,
           left: 0,
           behavior: "instant",
         });
-        targetScroll = projectsEntryP;
-        smoothedScroll = projectsEntryP;
-        applyScrollProgress(projectsEntryP, true);
+        targetScroll = computeScrollProgress();
+        smoothedScroll = targetScroll;
+        applyScrollProgress(targetScroll, true);
       };
-      snapToProjects();
-      // Re-align once next frame settles so browser scroll restoration cannot pull back up
+      snapToInitial();
+      // Re-align once next frame settles so browser scroll restoration cannot pull away
       returnAlignRaf = window.requestAnimationFrame(() => {
-        snapToProjects();
-        returningToProjectsRef.current = false;
+        snapToInitial();
+        returningToStartRef.current = false;
+        initialStageRef.current = null;
       });
     } else {
       targetScroll = computeScrollProgress();
@@ -669,7 +778,15 @@ export function HeroRevealStage({
       applyScrollProgress(smoothedScroll);
     }
 
+    const handleJumpSync = () => {
+      stopScrollLoop();
+      targetScroll = computeScrollProgress();
+      smoothedScroll = targetScroll;
+      applyScrollProgress(targetScroll, true);
+    };
+
     window.addEventListener("scroll", syncScrollTarget, { passive: true });
+    window.addEventListener("portfolio:jump-sync", handleJumpSync);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
@@ -678,6 +795,7 @@ export function HeroRevealStage({
       clearNextPageTimer();
       clearProjectsPageTimer();
       window.removeEventListener("scroll", syncScrollTarget);
+      window.removeEventListener("portfolio:jump-sync", handleJumpSync);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
       resizeObserver.disconnect();
@@ -752,7 +870,7 @@ export function HeroRevealStage({
   }, [canTriggerRecon]);
 
   return (
-    <main className="relative w-full bg-[var(--bg-canvas)]">
+    <div className="relative w-full bg-[var(--bg-canvas)]">
       <div
         ref={runnerRef}
         data-loader-runner
@@ -768,7 +886,7 @@ export function HeroRevealStage({
         />
       </div>
 
-      <div ref={runwayRef} className="hero-scroll-runway">
+      <div id="start" ref={runwayRef} className="hero-scroll-runway">
         <section
           aria-label="Portfolio introduction"
           className="hero-sticky-viewport"
@@ -862,6 +980,7 @@ export function HeroRevealStage({
 
           <div
             ref={screenShellRef}
+            id="bio"
             data-crt-screen-shell
             data-active="false"
             data-exiting="false"
@@ -877,19 +996,6 @@ export function HeroRevealStage({
                 {children}
               </div>
             )}
-          </div>
-
-          {/* // this is art */}
-          <div
-            ref={pageWipeRef}
-            data-page-wipe-stage
-            data-wipe-active="false"
-            data-progress="0"
-            aria-hidden="true"
-            className="page-wipe-stage"
-          >
-            <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
-            <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
           </div>
 
           <div
@@ -908,20 +1014,6 @@ export function HeroRevealStage({
             />
           </div>
 
-          {/* // this is art */}
-          <div
-            ref={projectsWipeRef}
-            data-page-wipe-stage
-            data-projects-wipe-stage
-            data-wipe-active="false"
-            data-progress="0"
-            aria-hidden="true"
-            className="page-wipe-stage projects-wipe-stage"
-          >
-            <div data-page-wipe-pink className="page-wipe-layer page-wipe-pink" />
-            <div data-page-wipe-black className="page-wipe-layer page-wipe-black" />
-          </div>
-
           <div
             ref={projectsPageShellRef}
             data-projects-page-shell
@@ -935,7 +1027,23 @@ export function HeroRevealStage({
         </section>
       </div>
 
+      {/* Rendered outside sticky viewport so shutters stack in root context above StageSoftKeysDock */}
+      <StripeShutter
+        ref={pageWipeRef}
+        mode="stage"
+        data-page-wipe-stage
+        data-progress="0"
+      />
+      <StripeShutter
+        ref={projectsWipeRef}
+        mode="stage"
+        data-page-wipe-stage
+        data-projects-wipe-stage
+        data-progress="0"
+        className="projects-wipe-stage"
+      />
+
       <VisitorReconModal open={isReconOpen} onClose={handleCloseRecon} />
-    </main>
+    </div>
   );
 }

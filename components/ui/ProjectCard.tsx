@@ -2,6 +2,7 @@
 
 import { useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { ProjectItem } from "@/lib/about-core";
+import { AccentLinkButton } from "@/components/ui/AccentLinkButton";
 import { cn } from "@/lib/utils";
 
 export interface ProjectCardProps {
@@ -148,30 +149,30 @@ export function ProjectCard({
           </span>
 
           {hasLinks && (
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-4">
               {project.deployedLink && (
-                <a
+                <AccentLinkButton
                   data-external-link
                   href={project.deployedLink}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex min-h-8 items-center border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[length:var(--project-meta-size)] text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                  fgClassName="text-[length:var(--project-meta-size)]"
                 >
-                  Live
-                </a>
+                  <span>Live</span>
+                </AccentLinkButton>
               )}
               {project.github && (
-                <a
+                <AccentLinkButton
                   data-external-link
                   href={project.github}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex min-h-8 items-center border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[length:var(--project-meta-size)] text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[var(--text-primary)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                  fgClassName="text-[length:var(--project-meta-size)]"
                 >
-                  Source
-                </a>
+                  <span>Source</span>
+                </AccentLinkButton>
               )}
             </div>
           )}

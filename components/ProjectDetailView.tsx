@@ -6,10 +6,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
 import { useRouter } from "next/navigation";
 import type { ProjectItem, ProjectSocialLink } from "@/lib/about-core";
+import { AccentLinkButton } from "@/components/ui/AccentLinkButton";
 import { AnimatedTooltip } from "@/components/ui/animated-tooltip";
 import { ArcGallery } from "@/components/ui/arc-gallery";
 import { AsciiDitherMedia } from "@/components/ui/background-ascii-dither";
@@ -79,6 +81,28 @@ function formatDateSpan(
   return endDate ? formatSingleDate(endDate) : null;
 }
 
+type ProjectNavigationOrigin = "home" | "all-projects";
+
+const subscribeOriginStore = (callback: () => void) => {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("portfolio:origin-change", callback);
+  return () => {
+    window.removeEventListener("portfolio:origin-change", callback);
+  };
+};
+function readOriginSnapshot(): ProjectNavigationOrigin {
+  if (typeof window === "undefined") return "home";
+  try {
+    return window.sessionStorage.getItem("portfolio:project-origin") ===
+      "all-projects"
+      ? "all-projects"
+      : "home";
+  } catch {
+    return "home";
+  }
+}
+const readServerOriginSnapshot = (): ProjectNavigationOrigin => "home";
+
 /**
  * Split Selected Project Page: left metadata blocks & chips wrapped in `SkillLabel`
  * with mirrored `SkillLabel` Back button; right column unified `SkillLabel` media
@@ -86,9 +110,14 @@ function formatDateSpan(
  */
 export function ProjectDetailView({ project }: ProjectDetailViewProps) {
   const router = useRouter();
-  const { navigateWithShutter } = useSideShutter();
+  const { navigateWithShutter, isTransitioning } = useSideShutter();
   const [coverBroken, setCoverBroken] = useState(false);
   const tabListRef = useRef<HTMLDivElement>(null);
+  const origin = useSyncExternalStore(
+    subscribeOriginStore,
+    readOriginSnapshot,
+    readServerOriginSnapshot,
+  );
 
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -96,8 +125,8 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
 
   useEffect(() => {
     cacheProjectDetail(project);
-    router.prefetch("/");
-  }, [project, router]);
+    router.prefetch(origin === "all-projects" ? "/projects" : "/");
+  }, [project, router, origin]);
 
   const availableTabs = useMemo<MediaTabOption[]>(() => {
     const tabs: MediaTabOption[] = [];
@@ -192,13 +221,28 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
 
   const hasAttribution = Boolean(project.creator || project.forkedFrom);
 
-  const handleBackToProjects = () => {
+  const backLabel =
+    origin === "all-projects" ? "Back to all projects" : "Back to portfolio";
+
+  const handleBackToOrigin = () => {
+    if (isTransitioning) return;
+    let resolvedOrigin: ProjectNavigationOrigin = origin;
     try {
-      window.sessionStorage.setItem("portfolio:return-target", "projects");
+      resolvedOrigin =
+        window.sessionStorage.getItem("portfolio:project-origin") ===
+        "all-projects"
+          ? "all-projects"
+          : "home";
+      if (resolvedOrigin === "home") {
+        window.sessionStorage.setItem("portfolio:return-target", "projects");
+      }
     } catch {
-      // Proceed even if storage is blocked
+      // Proceed cleanly even when storage is restricted
     }
-    navigateWithShutter("/", "reverse");
+    navigateWithShutter(
+      resolvedOrigin === "all-projects" ? "/projects" : "/#projects",
+      "reverse",
+    );
   };
 
   return (
@@ -223,8 +267,8 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
             as="button"
             mirrored
             data-project-back
-            aria-label="Back to portfolio"
-            onClick={handleBackToProjects}
+            aria-label={backLabel}
+            onClick={handleBackToOrigin}
           >
             <span
               aria-hidden="true"
@@ -233,7 +277,7 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
               ←
             </span>
             <span className="font-mono text-xs text-[var(--ink-primary)]">
-              Back to portfolio
+              {backLabel}
             </span>
             <span
               aria-hidden="true"
@@ -395,53 +439,41 @@ export function ProjectDetailView({ project }: ProjectDetailViewProps) {
             {(project.deployedLink ||
               project.github ||
               project.socials.length > 0) && (
-              <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-5">
+              <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-5">
                 {project.deployedLink && (
-                  <a
+                  <AccentLinkButton
                     href={project.deployedLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-project-deploy-link
-                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-4 py-2 font-mono text-xs font-medium text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
                     <span>Open Deployment</span>
-                    <span aria-hidden="true" className="leading-none">
-                      ↗
-                    </span>
-                  </a>
+                  </AccentLinkButton>
                 )}
 
                 {project.github && (
-                  <a
+                  <AccentLinkButton
                     href={project.github}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-project-github-link
-                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 font-mono text-xs text-[var(--ink-primary)] transition-colors duration-150 hover:border-[var(--accent-pink)] hover:text-[var(--accent-pink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
                     <GithubIcon size={16} aria-hidden="true" className="shrink-0" />
                     <span>Github</span>
-                    <span aria-hidden="true" className="leading-none">
-                      ↗
-                    </span>
-                  </a>
+                  </AccentLinkButton>
                 )}
 
                 {project.socials.map((social) => (
-                  <a
+                  <AccentLinkButton
                     key={`${social.label}-${social.url}`}
                     href={social.url}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-project-social-link
-                    className="inline-flex min-h-10 items-center gap-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs text-[var(--ink-secondary)] transition-colors duration-150 hover:border-[var(--text-primary)] hover:text-[var(--ink-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
                   >
                     {renderSocialBrandIcon(social)}
                     <span>{social.label}</span>
-                    <span aria-hidden="true" className="leading-none">
-                      ↗
-                    </span>
-                  </a>
+                  </AccentLinkButton>
                 ))}
               </div>
             )}

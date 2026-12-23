@@ -5,38 +5,6 @@ import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { PublicSiteConfig } from "@/lib/about-core";
 import { cn } from "@/lib/utils";
 
-const DEG = Math.PI / 180;
-const RADIUS_FRAC = 0.495;
-const MERIDIANS = 80;
-const MERIDIAN_STEP = 4.5 * DEG;
-const LAT_MIN = -88 * DEG;
-const LAT_STEP = 1.5 * DEG;
-const LAT_N = 118;
-const WIDTH_A = 3.0;
-const SHADE_POW = 3.0;
-const PARALLELS = 25;
-const PARALLEL_STEP = 6 * DEG;
-const PARALLEL_MIN = -72 * DEG;
-const LON_N = 240;
-const LON_STEP = 1.5 * DEG;
-const CROSS_THRESHOLD = 0.2;
-const WIDTH_B = 1.8;
-const ALPHA_A = 0.9;
-const ALPHA_B = 0.75;
-const ALPHA_SILHOUETTE = 0.35;
-const SILHOUETTE_W = 1.1;
-const SPIN = 0.06;
-const AZ_PERIOD = 26;
-const EL_PERIOD = 19;
-const LIGHT_TAU = 0.45;
-const POINTER_Z = 0.62;
-const DT_MAX = 1 / 30;
-const BUF = 260;
-
-const AXIAL_TILT = 22 * DEG;
-const COS_TILT = Math.cos(AXIAL_TILT);
-const SIN_TILT = Math.sin(AXIAL_TILT);
-
 function readCssFloat(
   styles: CSSStyleDeclaration,
   token: string,
@@ -75,7 +43,16 @@ function readBurinMotionConfig() {
     jobGlideX: readCssFloat(styles, "--burin-job-glide-x", -14),
     recoilX: readCssFloat(styles, "--burin-recoil-x", -6),
     pfpEnterScale: readCssFloat(styles, "--burin-pfp-enter-scale", 1.32),
-    pfpOpacity: readCssFloat(styles, "--burin-pfp-opacity", 0.46),
+    pfpOpacity: readCssFloat(styles, "--burin-pfp-opacity", 0.96),
+    crtPixelGrid: Math.max(
+      48,
+      Math.round(readCssFloat(styles, "--crt-pfp-pixel-grid", 88)),
+    ),
+    crtScanlinePitch: Math.max(
+      1,
+      readCssFloat(styles, "--crt-pfp-scanline-pitch", 1.5),
+    ),
+    crtSettleMs: readCssFloat(styles, "--crt-pfp-settle-ms", 220),
     circleClipClosed:
       styles.getPropertyValue("--burin-circle-clip-closed").trim() ||
       "circle(0% at 50% 50%)",
@@ -106,375 +83,761 @@ function setRevealedFlag(
   }
 }
 
-function stripToPath(buf: Float64Array, len: number): Path2D | null {
-  if (len < 2) return null;
-  const path = new Path2D();
-  for (let pass = 0; pass < 2; pass++) {
-    const start = pass === 0 ? 0 : len - 1;
-    const end = pass === 0 ? len : -1;
-    const step = pass === 0 ? 1 : -1;
-    const side = pass === 0 ? 1 : -1;
-    for (let i = start; i !== end; i += step) {
-      const i0 = Math.max(0, i - 1);
-      const i1 = Math.min(len - 1, i + 1);
-      const tx = buf[i1 * 3] - buf[i0 * 3];
-      const ty = buf[i1 * 3 + 1] - buf[i0 * 3 + 1];
-      const mag = Math.hypot(tx, ty) || 1;
-      const nx = -ty / mag;
-      const ny = tx / mag;
-      const px = buf[i * 3] + nx * buf[i * 3 + 2] * side;
-      const py = buf[i * 3 + 1] + ny * buf[i * 3 + 2] * side;
-      if (pass === 0 && i === 0) {
-        path.moveTo(px, py);
-      } else {
-        path.lineTo(px, py);
-      }
-    }
-  }
-  path.closePath();
-  return path;
-}
-
 function cleanCopy(text: string): string {
   return text.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
 }
 
+const ASCII_GRID_COLS = 28;
+const ASCII_GRID_ROWS = 28;
+const ASCII_LIGHT_GLYPHS = [".", ":", "~"];
+const ASCII_MID_GLYPHS = ["+", "=", "%"];
+const ASCII_DENSE_GLYPHS = ["#", "@"];
+const ASCII_FIRST_MIN_MS = 600;
+const ASCII_FIRST_JITTER_MS = 600;
+const ASCII_EVENT_MIN_MS = 3000;
+const ASCII_EVENT_JITTER_MS = 1200;
+const ASCII_MIN_CLEAR_GAP_MS = 450;
+const ASCII_PAIR_STAGGER_MS = 90;
+const ASCII_STEP_INTERVAL_MS = 84; // ~12 fps hold mutation (no harsh strobing)
+const ASCII_MAX_BLOBS = 2;
+const ASCII_TRAIL_MAX = 18;
+const ASCII_TRAIL_STEP_PX = 12;
+const ASCII_TRAIL_OPEN_MS = 100;
+const ASCII_TRAIL_DISSOLVE_MS = 640;
+
+type AsciiBlob = {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  phase1: number;
+  phase2: number;
+  spawnMs: number;
+  spreadMs: number;
+  holdMs: number;
+  dissolveMs: number;
+  seed: number;
+  allowFace?: boolean;
+};
+
+// Visible anchors across scarf/hair/shoulder zones well inside the circular lens
+const ASCII_ANCHORS: ReadonlyArray<{ cx: number; cy: number }> = [
+  { cx: 6.4, cy: 17.5 },
+  { cx: 21.2, cy: 18.0 },
+  { cx: 8.6, cy: 22.0 },
+  { cx: 19.6, cy: 21.8 },
+  { cx: 8.0, cy: 7.4 },
+  { cx: 20.6, cy: 7.6 },
+];
+
+function createAsciiBlob(
+  anchor: { cx: number; cy: number },
+  isLarge: boolean,
+  nowMs: number,
+  seed: number,
+): AsciiBlob {
+  const spreadMs = 300 + Math.random() * 150;
+  const dissolveMs = 400 + Math.random() * 200;
+  const totalTargetMs = 1600 + Math.random() * 900;
+  const holdMs = Math.max(
+    800,
+    Math.min(1450, totalTargetMs - spreadMs - dissolveMs),
+  );
+  return {
+    cx: anchor.cx + (Math.random() - 0.5) * 0.9,
+    cy: anchor.cy + (Math.random() - 0.5) * 0.9,
+    // Small ~40-50px wide, larger ~66-82px wide on the ~317px desktop lens (28 cols)
+    rx: isLarge ? 2.9 + Math.random() * 0.7 : 1.8 + Math.random() * 0.4,
+    ry: isLarge ? 2.2 + Math.random() * 0.6 : 1.4 + Math.random() * 0.3,
+    phase1: Math.random() * Math.PI * 2,
+    phase2: Math.random() * Math.PI * 2,
+    spawnMs: nowMs,
+    spreadMs,
+    holdMs,
+    dissolveMs,
+    seed,
+  };
+}
+
+function hashCell(col: number, row: number, tick: number, seed: number): number {
+  let n = col * 374761393 + row * 668265263 + tick * 2147483647 + seed * 1274126177;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function isProtectedFaceCell(col: number, row: number): boolean {
+  const nx = (col + 0.5) / ASCII_GRID_COLS;
+  const ny = (row + 0.5) / ASCII_GRID_ROWS;
+  return nx >= 0.3 && nx <= 0.7 && ny >= 0.27 && ny <= 0.59;
+}
+
 /**
- * Interactive two-pass copperplate burin engraving canvas.
- * Pauses offscreen / inactive loops and resolves ink and sweep timing from globals.css.
+ * Retro CRT pixel lens rendering the live full-RGB portrait through a sharp
+ * barrel-distorted low-res mosaic buffer (`imageSmoothingEnabled = false`),
+ * 2x-denser curved scanlines, RGB phosphor aperture grille, glass curvature
+ * sheen/vignette with rim chromatic split, compositor-only refresh sweep, and
+ * organic ASCII signal-fault blobs (max 2: 1 small + 1 larger, ~3/min, 3-6s).
+ * Pauses completely offscreen / off `#bio` and under `prefers-reduced-motion: reduce`.
  */
-function BurinHatchCanvas({ className }: { className?: string }) {
+function CrtPixelPortraitLens({
+  pfpImgRef,
+  pfpUrl,
+  name,
+  showPortrait,
+  onPortraitError,
+}: {
+  pfpImgRef: React.RefObject<HTMLDivElement | null>;
+  pfpUrl: string | null;
+  name: string;
+  showPortrait: boolean;
+  onPortraitError: () => void;
+}) {
+  const lensRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scanlineCanvasRef = useRef<HTMLCanvasElement>(null);
+  const asciiCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [fallbackVisible, setFallbackVisible] = useState(false);
 
+  // Lifecycle: active flag, settle flicker, and organic ASCII corruption blob scheduler
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
+    const lensEl = lensRef.current;
+    const asciiCanvas = asciiCanvasRef.current;
+    const asciiCtx = asciiCanvas?.getContext("2d") ?? null;
+    if (!lensEl) return;
 
-    const shellHost = canvas.closest<HTMLElement>("[data-crt-screen-shell]");
+    const shellHost = lensEl.closest<HTMLElement>("[data-crt-screen-shell]");
     const isShellActive = () =>
       !shellHost || shellHost.dataset.active === "true";
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
-    const { lightSweepMs, spinSurge } = readBurinMotionConfig();
-    const sweepDurationSec = lightSweepMs * 0.001;
+    const { crtSettleMs } = readBurinMotionConfig();
 
-    let width = 0;
-    let height = 0;
-    let ink = getComputedStyle(canvas).color;
-    let disposed = false;
-    let rafId = 0;
+    const readAsciiColors = () => {
+      const s = getComputedStyle(document.documentElement);
+      return {
+        bg: s.getPropertyValue("--crt-pfp-ascii-bg").trim(),
+        glyph: s.getPropertyValue("--crt-pfp-ascii-glyph").trim(),
+        hot: s.getPropertyValue("--crt-pfp-ascii-hot").trim(),
+        chromaR: s.getPropertyValue("--crt-pfp-ascii-chroma-r").trim(),
+        chromaC: s.getPropertyValue("--crt-pfp-ascii-chroma-c").trim(),
+      };
+    };
+
+    let colors = readAsciiColors();
     let visible = true;
+    let disposed = false;
+    let settleTimer = 0;
+    let scheduleTimer = 0;
+    let stepTimer = 0;
+    let tickCount = 0;
+    let seedCounter = 1;
+    let activeBlobs: AsciiBlob[] = [];
+    let trailDabs: AsciiBlob[] = [];
+    let lastTrailPos: { x: number; y: number } | null = null;
+    let isActive = false;
 
-    let pointerX = 0;
-    let pointerY = 0;
-    let hasPointer = false;
-    let sweepRemaining = 0;
-    let lx = 0.48;
-    let ly = 0.42;
-    let lz = 0.77;
-    let elapsed = 0;
-    let spinAccum = 0;
-    let prevTime = performance.now();
+    const stageHost = lensEl.closest<HTMLElement>("[data-burin-circle-stage]");
 
-    const stripBuf = new Float64Array(BUF * 3);
+    const clearAsciiCanvas = () => {
+      if (!asciiCanvas || !asciiCtx) return;
+      asciiCtx.clearRect(0, 0, asciiCanvas.width, asciiCanvas.height);
+    };
 
-    const drawPass = (
-      curves: number,
-      samples: number,
-      alpha: number,
-      baseWidth: number,
-      isMeridian: boolean,
-      spin: number,
-      cx: number,
-      cy: number,
-      radius: number,
-    ) => {
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = ink;
+    const stopCorruption = () => {
+      if (scheduleTimer) {
+        window.clearTimeout(scheduleTimer);
+        scheduleTimer = 0;
+      }
+      if (stepTimer) {
+        window.clearTimeout(stepTimer);
+        stepTimer = 0;
+      }
+      activeBlobs = [];
+      trailDabs = [];
+      lastTrailPos = null;
+      lensEl.dataset.crtBlobCount = "0";
+      lensEl.dataset.crtTrailCount = "0";
+      clearAsciiCanvas();
+    };
 
-      for (let c = 0; c < curves; c++) {
-        let len = 0;
-        const flush = () => {
-          const path = stripToPath(stripBuf, len);
-          if (path) ctx.fill(path);
-          len = 0;
-        };
+    const drawClusterList = (
+      list: AsciiBlob[],
+      nowMs: number,
+      cellW: number,
+      cellH: number,
+      ctx: CanvasRenderingContext2D,
+    ): AsciiBlob[] => {
+      const surviving: AsciiBlob[] = [];
+      for (const blob of list) {
+        const age = nowMs - blob.spawnMs;
+        const total = blob.spreadMs + blob.holdMs + blob.dissolveMs;
+        if (age < 0) {
+          // Staggered second blob hasn't started spreading yet — keep it queued!
+          surviving.push(blob);
+          continue;
+        }
+        if (age >= total) continue;
+        surviving.push(blob);
 
-        for (let s = 0; s < samples; s++) {
-          const lat = isMeridian
-            ? LAT_MIN + s * LAT_STEP
-            : PARALLEL_MIN + c * PARALLEL_STEP;
-          const lon = isMeridian
-            ? c * MERIDIAN_STEP + spin
-            : s * LON_STEP + spin;
-
-          const cosLat = Math.cos(lat);
-          const ux = cosLat * Math.cos(lon);
-          const uy = Math.sin(lat);
-          const uz = cosLat * Math.sin(lon);
-
-          const ty = uy * COS_TILT - uz * SIN_TILT;
-          const tz = uy * SIN_TILT + uz * COS_TILT;
-
-          if (tz <= 0) {
-            flush();
-            continue;
+        let envelope = 1;
+        let jitterAmp = 0.6;
+        if (blob.allowFace) {
+          // Trail dab: crisp full-density open under cursor, then fast eroding wake
+          if (age <= blob.holdMs) {
+            envelope = 1;
+            jitterAmp = 1.1;
+          } else {
+            const t = (age - blob.holdMs) / Math.max(1, blob.dissolveMs);
+            envelope = Math.max(0, 1 - Math.pow(t, 1.15));
+            jitterAmp = 1.4 * envelope;
           }
+        } else if (age < blob.spreadMs) {
+          const t = age / blob.spreadMs;
+          envelope = 1 - Math.pow(1 - t, 2);
+          jitterAmp = 1.6 * (1 - t * 0.4);
+        } else if (age > blob.spreadMs + blob.holdMs) {
+          const t = (age - blob.spreadMs - blob.holdMs) / blob.dissolveMs;
+          envelope = Math.max(0, 1 - Math.pow(t, 1.4));
+          jitterAmp = 1.2 * envelope;
+        }
 
-          const ndotl = Math.max(0, Math.min(1, ux * lx + ty * ly + tz * lz));
-          const shade = Math.pow(1 - ndotl, SHADE_POW);
+        if (envelope <= 0.04) continue;
+        const maxRow = Math.min(
+          ASCII_GRID_ROWS - 1,
+          Math.ceil(blob.cy + blob.ry * 1.4),
+        );
+        const minRow = Math.max(0, Math.floor(blob.cy - blob.ry * 1.4));
+        const maxCol = Math.min(
+          ASCII_GRID_COLS - 1,
+          Math.ceil(blob.cx + blob.rx * 1.4),
+        );
+        const minCol = Math.max(0, Math.floor(blob.cx - blob.rx * 1.4));
 
-          if (!isMeridian && shade < CROSS_THRESHOLD) {
-            flush();
-            continue;
-          }
+        for (let row = minRow; row <= maxRow; row++) {
+          const rowJitter =
+            (hashCell(row, 0, tickCount, blob.seed) - 0.5) * 2 * jitterAmp;
+          for (let col = minCol; col <= maxCol; col++) {
+            if (!blob.allowFace && isProtectedFaceCell(col, row)) continue;
 
-          const hw = Math.max(0.18, shade * baseWidth * 0.5);
-          stripBuf[len * 3] = cx + ux * radius;
-          stripBuf[len * 3 + 1] = cy - ty * radius;
-          stripBuf[len * 3 + 2] = hw;
-          len++;
+            // Keep inside circular CRT glass lens
+            const nx = ((col + 0.5) / ASCII_GRID_COLS) * 2 - 1;
+            const ny = ((row + 0.5) / ASCII_GRID_ROWS) * 2 - 1;
+            if (nx * nx + ny * ny > 0.94) continue;
 
-          if (len >= BUF - 1) {
-            flush();
-            stripBuf[0] = cx + ux * radius;
-            stripBuf[1] = cy - ty * radius;
-            stripBuf[2] = hw;
-            len = 1;
+            const dx = (col - blob.cx) / blob.rx;
+            const dy = (row - blob.cy) / blob.ry;
+            const theta = Math.atan2(dy, dx);
+            const organicRim =
+              0.78 +
+              0.22 * Math.sin(3 * theta + blob.phase1) +
+              0.14 * Math.cos(5 * theta + blob.phase2);
+            const dist = Math.hypot(dx, dy) / (organicRim * envelope);
+            if (dist > 1) continue;
+
+            const rVal = hashCell(col, row, tickCount, blob.seed);
+            const density = (1 - dist) * (blob.allowFace ? Math.min(1, envelope * 1.15) : 1);
+            let glyph: string;
+            let isHot = false;
+            if (density < 0.34) {
+              glyph = ASCII_LIGHT_GLYPHS[Math.floor(rVal * ASCII_LIGHT_GLYPHS.length)];
+            } else if (density < 0.68) {
+              glyph = ASCII_MID_GLYPHS[Math.floor(rVal * ASCII_MID_GLYPHS.length)];
+            } else {
+              glyph = ASCII_DENSE_GLYPHS[Math.floor(rVal * ASCII_DENSE_GLYPHS.length)];
+              isHot = rVal > 0.58;
+            }
+
+            const px = col * cellW + cellW * 0.5 + rowJitter;
+            const py = row * cellH + cellH * 0.5;
+            const cellAlpha = Math.min(1, density * 1.45) * envelope;
+
+            ctx.globalAlpha = Math.min(0.88, cellAlpha * 0.8);
+            ctx.fillStyle = colors.bg;
+            ctx.fillRect(col * cellW + rowJitter, row * cellH, cellW + 0.5, cellH + 0.5);
+
+            // Subtle red/cyan chroma edge split on outer fringe pixels
+            if (density < 0.52) {
+              ctx.globalAlpha = cellAlpha * 0.72;
+              ctx.fillStyle = colors.chromaR;
+              ctx.fillText(glyph, px - 1.5, py);
+              ctx.fillStyle = colors.chromaC;
+              ctx.fillText(glyph, px + 1.5, py);
+            }
+
+            ctx.globalAlpha = cellAlpha;
+            ctx.fillStyle = isHot ? colors.hot : colors.glyph;
+            ctx.fillText(glyph, px, py);
           }
         }
-        flush();
       }
+      return surviving;
     };
 
-    const renderFrame = (spinAngle: number) => {
-      if (width === 0 || height === 0) return;
-      ctx.clearRect(0, 0, width, height);
+    const renderBlobs = (nowMs: number) => {
+      if (!asciiCanvas || !asciiCtx) return;
+      const cssW = asciiCanvas.clientWidth;
+      const cssH = asciiCanvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
 
-      const cx = width * 0.5;
-      const cy = height * 0.5;
-      const radius = Math.min(width, height) * RADIUS_FRAC;
-
-      drawPass(
-        MERIDIANS,
-        LAT_N,
-        ALPHA_A,
-        WIDTH_A,
-        true,
-        spinAngle,
-        cx,
-        cy,
-        radius,
-      );
-
-      drawPass(
-        PARALLELS,
-        LON_N,
-        ALPHA_B,
-        WIDTH_B,
-        false,
-        spinAngle,
-        cx,
-        cy,
-        radius,
-      );
-
-      ctx.globalAlpha = ALPHA_SILHOUETTE;
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = SILHOUETTE_W;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    };
-
-    const syncSize = () => {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      if (width === 0 || height === 0) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ink = getComputedStyle(canvas).color;
-    };
-
-    const stopLoop = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (asciiCanvas.width !== pw || asciiCanvas.height !== ph) {
+        asciiCanvas.width = pw;
+        asciiCanvas.height = ph;
       }
+      asciiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      asciiCtx.clearRect(0, 0, cssW, cssH);
+
+      const cellW = cssW / ASCII_GRID_COLS;
+      const cellH = cssH / ASCII_GRID_ROWS;
+      const fontPx = Math.max(8, Math.round(cellH * 0.94));
+      asciiCtx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      asciiCtx.textAlign = "center";
+      asciiCtx.textBaseline = "middle";
+
+      activeBlobs = drawClusterList(activeBlobs, nowMs, cellW, cellH, asciiCtx);
+      trailDabs = drawClusterList(trailDabs, nowMs, cellW, cellH, asciiCtx);
+
+      asciiCtx.globalAlpha = 1;
+      lensEl.dataset.crtBlobCount = String(activeBlobs.length);
+      lensEl.dataset.crtTrailCount = String(trailDabs.length);
     };
 
-    const tick = (now: number) => {
-      rafId = 0;
+    const runStepLoop = () => {
+      stepTimer = 0;
       if (
         disposed ||
-        reduced ||
-        !visible ||
-        document.hidden ||
-        !isShellActive()
+        !isActive ||
+        (activeBlobs.length === 0 && trailDabs.length === 0)
       ) {
+        if (activeBlobs.length === 0 && trailDabs.length === 0) {
+          clearAsciiCanvas();
+        }
         return;
       }
-      const dt = Math.min(DT_MAX, Math.max(0.001, (now - prevTime) * 0.001));
-      prevTime = now;
-      elapsed += dt;
-
-      let tx: number;
-      let ty: number;
-      let tz: number;
-      let tau = LIGHT_TAU;
-      let spinMult = 1;
-
-      if (sweepRemaining > 0) {
-        sweepRemaining = Math.max(0, sweepRemaining - dt);
-        const rawProgress =
-          1 - sweepRemaining / Math.max(0.05, sweepDurationSec);
-        const easedSweep = 1 - Math.pow(1 - rawProgress, 3);
-        // Eclipse sweep: edge-lit crescent (-1.48 rad) sweeping across to resting angle (+0.52 rad)
-        const sweepAz = -1.48 + 2.0 * easedSweep;
-        tx = Math.sin(sweepAz);
-        ty = 0.42;
-        tz = Math.cos(sweepAz) * (0.18 + 0.59 * easedSweep);
-        tau = LIGHT_TAU * 0.28;
-        spinMult = 1 + (spinSurge - 1) * Math.pow(1 - rawProgress, 2);
-      } else if (hasPointer) {
-        tx = pointerX;
-        ty = -pointerY;
-        tz = POINTER_Z;
+      tickCount++;
+      renderBlobs(performance.now());
+      if (activeBlobs.length > 0 || trailDabs.length > 0) {
+        stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
       } else {
-        const az = (elapsed / AZ_PERIOD) * Math.PI * 2;
-        const el = Math.sin((elapsed / EL_PERIOD) * Math.PI * 2) * 0.42 + 0.36;
-        const ce = Math.cos(el);
-        tx = ce * Math.sin(az);
-        ty = Math.sin(el);
-        tz = Math.max(0.32, ce * Math.cos(az));
-      }
-
-      spinAccum += dt * SPIN * spinMult;
-      const len = Math.hypot(tx, ty, tz) || 1;
-      const alpha = 1 - Math.exp(-dt / tau);
-      lx += (tx / len - lx) * alpha;
-      ly += (ty / len - ly) * alpha;
-      lz += (tz / len - lz) * alpha;
-
-      renderFrame(spinAccum);
-      rafId = requestAnimationFrame(tick);
-    };
-
-    const wake = () => {
-      if (
-        !disposed &&
-        !reduced &&
-        !rafId &&
-        visible &&
-        !document.hidden &&
-        isShellActive()
-      ) {
-        prevTime = performance.now();
-        rafId = requestAnimationFrame(tick);
+        clearAsciiCanvas();
       }
     };
 
-    const handleLightSweep = () => {
-      if (!reduced && !disposed) {
-        sweepRemaining = sweepDurationSec;
-        wake();
+    const ensureStepLoop = () => {
+      if (!stepTimer && !disposed && isActive) {
+        stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
       }
     };
 
-    const onPointerMove = (event: PointerEvent) => {
-      if (!isShellActive() || width === 0 || height === 0) return;
-      const rect = canvas.getBoundingClientRect();
-      const radius = Math.max(
-        1,
-        Math.min(rect.width, rect.height) * RADIUS_FRAC,
-      );
-      const dx = event.clientX - (rect.left + rect.width * 0.5);
-      const dy = event.clientY - (rect.top + rect.height * 0.5);
-      if (Math.hypot(dx, dy) <= radius * 2.2) {
-        hasPointer = true;
-        pointerX = Math.max(-1.2, Math.min(1.2, dx / radius));
-        pointerY = Math.max(-1.2, Math.min(1.2, dy / radius));
+    const spawnTrailDab = (localX: number, localY: number, rectW: number, rectH: number, nowMs: number) => {
+      const nx = (localX / rectW) * 2 - 1;
+      const ny = (localY / rectH) * 2 - 1;
+      if (nx * nx + ny * ny > 0.96) return;
+
+      const cx = (localX / rectW) * ASCII_GRID_COLS - 0.5;
+      const cy = (localY / rectH) * ASCII_GRID_ROWS - 0.5;
+      trailDabs.push({
+        cx,
+        cy,
+        rx: 1.15 + Math.random() * 0.4,
+        ry: 1.0 + Math.random() * 0.35,
+        phase1: Math.random() * Math.PI * 2,
+        phase2: Math.random() * Math.PI * 2,
+        spawnMs: nowMs,
+        spreadMs: 0,
+        holdMs: ASCII_TRAIL_OPEN_MS,
+        dissolveMs: ASCII_TRAIL_DISSOLVE_MS,
+        seed: seedCounter++,
+        allowFace: true,
+      });
+      if (trailDabs.length > ASCII_TRAIL_MAX) {
+        trailDabs.splice(0, trailDabs.length - ASCII_TRAIL_MAX);
+      }
+    };
+
+    const handlePointerEvent = (event: PointerEvent) => {
+      if (!isActive || reduced || event.pointerType !== "mouse" || !event.isPrimary) {
+        return;
+      }
+      if (!stageHost) return;
+      const rect = stageHost.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const nowMs = performance.now();
+
+      if (event.type === "pointerenter" || !lastTrailPos) {
+        colors = readAsciiColors();
+        spawnTrailDab(x, y, rect.width, rect.height, nowMs);
+        lastTrailPos = { x, y };
       } else {
-        hasPointer = false;
+        const dx = x - lastTrailPos.x;
+        const dy = y - lastTrailPos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < ASCII_TRAIL_STEP_PX) return;
+
+        colors = readAsciiColors();
+        const steps = Math.min(8, Math.floor(dist / ASCII_TRAIL_STEP_PX));
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          spawnTrailDab(
+            lastTrailPos.x + dx * t,
+            lastTrailPos.y + dy * t,
+            rect.width,
+            rect.height,
+            nowMs,
+          );
+        }
+        lastTrailPos = { x, y };
+      }
+
+      lensEl.dataset.crtTrailCount = String(trailDabs.length);
+      renderBlobs(nowMs);
+      ensureStepLoop();
+    };
+
+    const handlePointerLeave = () => {
+      lastTrailPos = null;
+    };
+
+    const spawnBurst = () => {
+      if (disposed || !isActive) return;
+      colors = readAsciiColors();
+      const nowMs = performance.now();
+      const availableSlots = ASCII_MAX_BLOBS - activeBlobs.length;
+      let maxBurstSpanMs = 0;
+      if (availableSlots > 0) {
+        const shuffled = [...ASCII_ANCHORS].sort(() => Math.random() - 0.5);
+        const firstAnchor = shuffled[0];
+        const secondAnchor = shuffled.find(
+          (a) => Math.hypot(a.cx - firstAnchor.cx, a.cy - firstAnchor.cy) > 10,
+        );
+        if (availableSlots >= 2 && secondAnchor) {
+          // Strict pair: 1 small + 1 noticeably larger blob
+          const small = createAsciiBlob(firstAnchor, false, nowMs, seedCounter++);
+          const large = createAsciiBlob(
+            secondAnchor,
+            true,
+            nowMs + ASCII_PAIR_STAGGER_MS,
+            seedCounter++,
+          );
+          activeBlobs.push(small, large);
+          maxBurstSpanMs = Math.max(
+            small.spreadMs + small.holdMs + small.dissolveMs,
+            ASCII_PAIR_STAGGER_MS + large.spreadMs + large.holdMs + large.dissolveMs,
+          );
+        } else {
+          const single = createAsciiBlob(firstAnchor, true, nowMs, seedCounter++);
+          activeBlobs.push(single);
+          maxBurstSpanMs = single.spreadMs + single.holdMs + single.dissolveMs;
+        }
+        lensEl.dataset.crtBlobCount = String(activeBlobs.length);
+        renderBlobs(nowMs);
+        ensureStepLoop();
+      }
+      scheduleNextBurst(false, maxBurstSpanMs);
+    };
+
+    const scheduleNextBurst = (isInitial: boolean, minSpanMs = 0) => {
+      if (scheduleTimer) window.clearTimeout(scheduleTimer);
+      if (disposed || !isActive) return;
+      const baseDelay = isInitial
+        ? ASCII_FIRST_MIN_MS + Math.random() * ASCII_FIRST_JITTER_MS
+        : ASCII_EVENT_MIN_MS + Math.random() * ASCII_EVENT_JITTER_MS;
+      const delayMs = isInitial
+        ? baseDelay
+        : Math.max(baseDelay, minSpanMs + ASCII_MIN_CLEAR_GAP_MS);
+      scheduleTimer = window.setTimeout(() => {
+        scheduleTimer = 0;
+        spawnBurst();
+      }, delayMs);
+    };
+
+    const syncActive = () => {
+      const nextActive =
+        !reduced && visible && !document.hidden && isShellActive();
+      if (nextActive === isActive) return;
+      isActive = nextActive;
+      lensEl.dataset.crtActive = nextActive ? "true" : "false";
+      if (nextActive) {
+        scheduleNextBurst(true);
+      } else {
+        stopCorruption();
       }
     };
 
-    const onPointerLeave = () => {
-      hasPointer = false;
+    const handleSettle = () => {
+      if (reduced || !isShellActive()) return;
+      if (settleTimer) window.clearTimeout(settleTimer);
+      lensEl.dataset.crtSettle = "false";
+      void lensEl.offsetWidth;
+      lensEl.dataset.crtSettle = "true";
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0;
+        lensEl.dataset.crtSettle = "false";
+      }, crtSettleMs + 40);
     };
-
-    const ro = new ResizeObserver(() => {
-      syncSize();
-      renderFrame(reduced ? 2.4 : spinAccum);
-      wake();
-    });
-    ro.observe(canvas);
 
     const io = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? true;
-      if (!visible) stopLoop();
-      else wake();
+      syncActive();
     });
-    io.observe(canvas);
+    io.observe(lensEl);
 
     const shellObserver = shellHost
-      ? new MutationObserver(() => {
-          if (isShellActive()) {
-            wake();
-          } else {
-            stopLoop();
-          }
-        })
+      ? new MutationObserver(syncActive)
       : null;
     if (shellHost && shellObserver) {
       shellObserver.observe(shellHost, {
         attributes: true,
         attributeFilter: ["data-active"],
       });
-      shellHost.addEventListener("burin:light-sweep", handleLightSweep);
+      shellHost.addEventListener("burin:light-sweep", handleSettle);
     }
 
-    document.addEventListener("visibilitychange", wake);
-    if (!reduced) {
-      window.addEventListener("pointermove", onPointerMove, { passive: true });
-      document.addEventListener("pointerleave", onPointerLeave, {
-        passive: true,
-      });
+    if (stageHost && !reduced) {
+      stageHost.addEventListener("pointerenter", handlePointerEvent);
+      stageHost.addEventListener("pointermove", handlePointerEvent);
+      stageHost.addEventListener("pointerleave", handlePointerLeave);
     }
 
-    syncSize();
-    renderFrame(reduced ? 2.4 : 0);
-    wake();
+    document.addEventListener("visibilitychange", syncActive);
+    syncActive();
 
     return () => {
       disposed = true;
-      stopLoop();
-      ro.disconnect();
+      if (settleTimer) window.clearTimeout(settleTimer);
+      stopCorruption();
       io.disconnect();
       shellObserver?.disconnect();
-      shellHost?.removeEventListener("burin:light-sweep", handleLightSweep);
-      document.removeEventListener("visibilitychange", wake);
-      if (!reduced) {
-        window.removeEventListener("pointermove", onPointerMove);
-        document.removeEventListener("pointerleave", onPointerLeave);
+      shellHost?.removeEventListener("burin:light-sweep", handleSettle);
+      if (stageHost && !reduced) {
+        stageHost.removeEventListener("pointerenter", handlePointerEvent);
+        stageHost.removeEventListener("pointermove", handlePointerEvent);
+        stageHost.removeEventListener("pointerleave", handlePointerLeave);
       }
+      document.removeEventListener("visibilitychange", syncActive);
     };
   }, []);
 
+  // Dense flat horizontal scanlines drawn once on resize (works identically under reduced motion)
+  useEffect(() => {
+    const scanCanvas = scanlineCanvasRef.current;
+    const ctx = scanCanvas?.getContext("2d");
+    if (!scanCanvas || !ctx) return;
+
+    const drawFlatScanlines = () => {
+      const cssW = scanCanvas.clientWidth;
+      const cssH = scanCanvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const styles = getComputedStyle(document.documentElement);
+      const { crtScanlinePitch } = readBurinMotionConfig();
+      const scanColor = styles.getPropertyValue("--crt-pfp-scanline").trim();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (scanCanvas.width !== pw || scanCanvas.height !== ph) {
+        scanCanvas.width = pw;
+        scanCanvas.height = ph;
+      }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+      ctx.strokeStyle = scanColor;
+      ctx.lineWidth = Math.max(0.65, crtScanlinePitch * 0.45);
+
+      const pitch = Math.max(1.25, crtScanlinePitch);
+      for (let y = pitch * 0.5; y < cssH; y += pitch) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(cssW, y);
+        ctx.stroke();
+      }
+    };
+
+    const ro = new ResizeObserver(drawFlatScanlines);
+    ro.observe(scanCanvas);
+    drawFlatScanlines();
+    return () => ro.disconnect();
+  }, []);
+
+  // Flat full-RGB 88x88 pixel mosaic portrait (`imageSmoothingEnabled = false`)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx || !showPortrait || !pfpUrl) return;
+
+    let disposed = false;
+    let objectUrl: string | null = null;
+    let sourceImg: HTMLImageElement | null = null;
+    const { crtPixelGrid } = readBurinMotionConfig();
+
+    const offscreen = document.createElement("canvas");
+    offscreen.width = crtPixelGrid;
+    offscreen.height = crtPixelGrid;
+    const offCtx = offscreen.getContext("2d");
+    if (!offCtx) return;
+
+    const drawPixelated = () => {
+      if (disposed || !sourceImg) return;
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+
+      const nw = sourceImg.naturalWidth;
+      const nh = sourceImg.naturalHeight;
+      if (nw <= 0 || nh <= 0) return;
+
+      const side = Math.min(nw, nh);
+      const sx = (nw - side) * 0.5;
+      const sy = (nh - side) * 0.5;
+
+      offCtx.clearRect(0, 0, crtPixelGrid, crtPixelGrid);
+      offCtx.imageSmoothingEnabled = true;
+      offCtx.imageSmoothingQuality = "high";
+      offCtx.drawImage(
+        sourceImg,
+        sx,
+        sy,
+        side,
+        side,
+        0,
+        0,
+        crtPixelGrid,
+        crtPixelGrid,
+      );
+
+      ctx.clearRect(0, 0, pw, ph);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(offscreen, 0, 0, pw, ph);
+    };
+
+    const loadPortrait = async () => {
+      try {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        const resp = await fetch(pfpUrl);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        if (disposed) return;
+        objectUrl = URL.createObjectURL(blob);
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("Portrait decode failed"));
+          img.src = objectUrl ?? "";
+        });
+        if (disposed) return;
+        sourceImg = img;
+        setFallbackVisible(false);
+        drawPixelated();
+      } catch {
+        if (!disposed) setFallbackVisible(true);
+      }
+    };
+
+    const ro = new ResizeObserver(() => {
+      if (sourceImg) drawPixelated();
+    });
+    ro.observe(canvas);
+    void loadPortrait();
+
+    return () => {
+      disposed = true;
+      ro.disconnect();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [pfpUrl, showPortrait]);
+
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label="Interactive engraved sphere"
-      className={cn(
-        "relative z-10 block h-full w-full text-[var(--burin-ink)]",
-        className,
-      )}
-    />
+    <div
+      ref={lensRef}
+      data-crt-pfp-lens
+      data-crt-active="false"
+      data-crt-settle="false"
+      data-crt-blob-count="0"
+      data-crt-trail-count="0"
+      className="crt-pfp-lens relative h-full w-full"
+    >
+      <div
+        ref={pfpImgRef}
+        data-burin-pfp-img
+        className="absolute inset-0 z-0 h-full w-full overflow-hidden rounded-[var(--radius-circle)]"
+        style={{
+          maskImage: "var(--burin-pfp-mask)",
+          WebkitMaskImage: "var(--burin-pfp-mask)",
+        }}
+      >
+        {showPortrait && pfpUrl && (
+          <>
+            <canvas
+              ref={canvasRef}
+              data-crt-pfp-canvas
+              role="img"
+              aria-label={`${name} pixelated CRT portrait`}
+              className={cn(
+                "crt-pfp-canvas",
+                fallbackVisible && "opacity-0",
+              )}
+              style={{ filter: "var(--burin-pfp-filter)" }}
+            />
+            {fallbackVisible && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={pfpUrl}
+                alt={`${name} portrait`}
+                decoding="async"
+                onError={onPortraitError}
+                className="absolute inset-0 h-full w-full object-cover"
+                style={{ filter: "var(--burin-pfp-filter)" }}
+              />
+            )}
+          </>
+        )}
+      </div>
+      <canvas
+        ref={scanlineCanvasRef}
+        aria-hidden="true"
+        data-crt-scanlines
+        className="crt-pfp-scanlines absolute inset-0 z-10 rounded-[var(--radius-circle)]"
+      />
+      <div
+        aria-hidden="true"
+        data-crt-grille
+        className="crt-pfp-grille absolute inset-0 z-20 rounded-[var(--radius-circle)]"
+      />
+      <div
+        aria-hidden="true"
+        data-crt-sweep
+        className="crt-pfp-sweep z-30"
+      />
+      <div
+        aria-hidden="true"
+        className="crt-pfp-sheen absolute inset-0 z-40 rounded-[var(--radius-circle)]"
+      />
+      <div
+        aria-hidden="true"
+        className="crt-pfp-vignette absolute inset-0 z-50"
+      />
+      <canvas
+        ref={asciiCanvasRef}
+        aria-hidden="true"
+        data-crt-ascii-canvas
+        className="crt-pfp-ascii absolute inset-0 z-[55] rounded-[var(--radius-circle)]"
+      />
+    </div>
   );
 }
 
@@ -489,7 +852,7 @@ function BurinPortraitStage({
 }: {
   pinkRef: React.RefObject<HTMLDivElement | null>;
   stageRef: React.RefObject<HTMLDivElement | null>;
-  pfpImgRef: React.RefObject<HTMLImageElement | null>;
+  pfpImgRef: React.RefObject<HTMLDivElement | null>;
   pfpUrl: string | null;
   name: string;
   showPortrait: boolean;
@@ -510,31 +873,13 @@ function BurinPortraitStage({
         data-grid-avoid
         className="burin-press-black relative z-[1] h-full w-full isolate overflow-hidden rounded-[var(--radius-circle)] bg-[var(--bg-surface)] shadow-none"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[var(--radius-circle)]"
-        >
-          {showPortrait && pfpUrl && (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                ref={pfpImgRef}
-                data-burin-pfp-img
-                src={pfpUrl}
-                alt={`${name} portrait`}
-                decoding="async"
-                onError={onPortraitError}
-                className="h-full w-full object-cover"
-                style={{
-                  filter: "var(--burin-pfp-filter)",
-                  maskImage: "var(--burin-pfp-mask)",
-                  WebkitMaskImage: "var(--burin-pfp-mask)",
-                }}
-              />
-            </>
-          )}
-        </div>
-        <BurinHatchCanvas className="absolute inset-0 z-10 h-full w-full" />
+        <CrtPixelPortraitLens
+          pfpImgRef={pfpImgRef}
+          pfpUrl={pfpUrl}
+          name={name}
+          showPortrait={showPortrait}
+          onPortraitError={onPortraitError}
+        />
       </div>
     </div>
   );
@@ -573,7 +918,7 @@ export function HeroBurinHatch({
 
   const circlePinkRef = useRef<HTMLDivElement>(null);
   const circleStageRef = useRef<HTMLDivElement>(null);
-  const pfpImgRef = useRef<HTMLImageElement>(null);
+  const pfpImgRef = useRef<HTMLDivElement>(null);
   const pfpFailSrcRef = useRef<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
@@ -1068,7 +1413,7 @@ export function HeroBurinHatch({
         className,
       )}
     >
-      <div className="grid w-full grid-cols-1 items-center gap-[var(--burin-split-gap)] lg:grid-cols-[1.15fr_0.85fr]">
+      <div className="grid w-full grid-cols-1 items-center gap-[var(--burin-split-gap)] lg:grid-cols-[1.08fr_0.92fr]">
         <div
           ref={leftColRef}
           className="flex flex-col items-start gap-[var(--burin-stack-gap)]"
@@ -1160,7 +1505,7 @@ export function HeroBurinHatch({
 
         <div
           ref={rightColRef}
-          className="flex w-full items-center justify-center lg:justify-end"
+          className="flex w-full items-center justify-center lg:pr-[var(--burin-dock-gutter)]"
         >
           <BurinPortraitStage
             pinkRef={circlePinkRef}
