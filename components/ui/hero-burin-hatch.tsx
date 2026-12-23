@@ -100,6 +100,10 @@ const ASCII_MIN_CLEAR_GAP_MS = 450;
 const ASCII_PAIR_STAGGER_MS = 90;
 const ASCII_STEP_INTERVAL_MS = 84; // ~12 fps hold mutation (no harsh strobing)
 const ASCII_MAX_BLOBS = 2;
+const ASCII_TRAIL_MAX = 18;
+const ASCII_TRAIL_STEP_PX = 12;
+const ASCII_TRAIL_OPEN_MS = 100;
+const ASCII_TRAIL_DISSOLVE_MS = 640;
 
 type AsciiBlob = {
   cx: number;
@@ -113,6 +117,7 @@ type AsciiBlob = {
   holdMs: number;
   dissolveMs: number;
   seed: number;
+  allowFace?: boolean;
 };
 
 // Visible anchors across scarf/hair/shoulder zones well inside the circular lens
@@ -228,7 +233,11 @@ function CrtPixelPortraitLens({
     let tickCount = 0;
     let seedCounter = 1;
     let activeBlobs: AsciiBlob[] = [];
+    let trailDabs: AsciiBlob[] = [];
+    let lastTrailPos: { x: number; y: number } | null = null;
     let isActive = false;
+
+    const stageHost = lensEl.closest<HTMLElement>("[data-burin-circle-stage]");
 
     const clearAsciiCanvas = () => {
       if (!asciiCanvas || !asciiCtx) return;
@@ -245,35 +254,22 @@ function CrtPixelPortraitLens({
         stepTimer = 0;
       }
       activeBlobs = [];
+      trailDabs = [];
+      lastTrailPos = null;
       lensEl.dataset.crtBlobCount = "0";
+      lensEl.dataset.crtTrailCount = "0";
       clearAsciiCanvas();
     };
 
-    const renderBlobs = (nowMs: number) => {
-      if (!asciiCanvas || !asciiCtx) return;
-      const cssW = asciiCanvas.clientWidth;
-      const cssH = asciiCanvas.clientHeight;
-      if (cssW <= 0 || cssH <= 0) return;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pw = Math.round(cssW * dpr);
-      const ph = Math.round(cssH * dpr);
-      if (asciiCanvas.width !== pw || asciiCanvas.height !== ph) {
-        asciiCanvas.width = pw;
-        asciiCanvas.height = ph;
-      }
-      asciiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      asciiCtx.clearRect(0, 0, cssW, cssH);
-
-      const cellW = cssW / ASCII_GRID_COLS;
-      const cellH = cssH / ASCII_GRID_ROWS;
-      const fontPx = Math.max(8, Math.round(cellH * 0.94));
-      asciiCtx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      asciiCtx.textAlign = "center";
-      asciiCtx.textBaseline = "middle";
-
+    const drawClusterList = (
+      list: AsciiBlob[],
+      nowMs: number,
+      cellW: number,
+      cellH: number,
+      ctx: CanvasRenderingContext2D,
+    ): AsciiBlob[] => {
       const surviving: AsciiBlob[] = [];
-      for (const blob of activeBlobs) {
+      for (const blob of list) {
         const age = nowMs - blob.spawnMs;
         const total = blob.spreadMs + blob.holdMs + blob.dissolveMs;
         if (age < 0) {
@@ -286,7 +282,17 @@ function CrtPixelPortraitLens({
 
         let envelope = 1;
         let jitterAmp = 0.6;
-        if (age < blob.spreadMs) {
+        if (blob.allowFace) {
+          // Trail dab: crisp full-density open under cursor, then fast eroding wake
+          if (age <= blob.holdMs) {
+            envelope = 1;
+            jitterAmp = 1.1;
+          } else {
+            const t = (age - blob.holdMs) / Math.max(1, blob.dissolveMs);
+            envelope = Math.max(0, 1 - Math.pow(t, 1.15));
+            jitterAmp = 1.4 * envelope;
+          }
+        } else if (age < blob.spreadMs) {
           const t = age / blob.spreadMs;
           envelope = 1 - Math.pow(1 - t, 2);
           jitterAmp = 1.6 * (1 - t * 0.4);
@@ -312,7 +318,7 @@ function CrtPixelPortraitLens({
           const rowJitter =
             (hashCell(row, 0, tickCount, blob.seed) - 0.5) * 2 * jitterAmp;
           for (let col = minCol; col <= maxCol; col++) {
-            if (isProtectedFaceCell(col, row)) continue;
+            if (!blob.allowFace && isProtectedFaceCell(col, row)) continue;
 
             // Keep inside circular CRT glass lens
             const nx = ((col + 0.5) / ASCII_GRID_COLS) * 2 - 1;
@@ -330,7 +336,7 @@ function CrtPixelPortraitLens({
             if (dist > 1) continue;
 
             const rVal = hashCell(col, row, tickCount, blob.seed);
-            const density = 1 - dist;
+            const density = (1 - dist) * (blob.allowFace ? Math.min(1, envelope * 1.15) : 1);
             let glyph: string;
             let isHot = false;
             if (density < 0.34) {
@@ -346,44 +352,156 @@ function CrtPixelPortraitLens({
             const py = row * cellH + cellH * 0.5;
             const cellAlpha = Math.min(1, density * 1.45) * envelope;
 
-            asciiCtx.globalAlpha = Math.min(0.88, cellAlpha * 0.8);
-            asciiCtx.fillStyle = colors.bg;
-            asciiCtx.fillRect(col * cellW + rowJitter, row * cellH, cellW + 0.5, cellH + 0.5);
+            ctx.globalAlpha = Math.min(0.88, cellAlpha * 0.8);
+            ctx.fillStyle = colors.bg;
+            ctx.fillRect(col * cellW + rowJitter, row * cellH, cellW + 0.5, cellH + 0.5);
 
             // Subtle red/cyan chroma edge split on outer fringe pixels
             if (density < 0.52) {
-              asciiCtx.globalAlpha = cellAlpha * 0.72;
-              asciiCtx.fillStyle = colors.chromaR;
-              asciiCtx.fillText(glyph, px - 1.5, py);
-              asciiCtx.fillStyle = colors.chromaC;
-              asciiCtx.fillText(glyph, px + 1.5, py);
+              ctx.globalAlpha = cellAlpha * 0.72;
+              ctx.fillStyle = colors.chromaR;
+              ctx.fillText(glyph, px - 1.5, py);
+              ctx.fillStyle = colors.chromaC;
+              ctx.fillText(glyph, px + 1.5, py);
             }
 
-            asciiCtx.globalAlpha = cellAlpha;
-            asciiCtx.fillStyle = isHot ? colors.hot : colors.glyph;
-            asciiCtx.fillText(glyph, px, py);
+            ctx.globalAlpha = cellAlpha;
+            ctx.fillStyle = isHot ? colors.hot : colors.glyph;
+            ctx.fillText(glyph, px, py);
           }
         }
       }
+      return surviving;
+    };
+
+    const renderBlobs = (nowMs: number) => {
+      if (!asciiCanvas || !asciiCtx) return;
+      const cssW = asciiCanvas.clientWidth;
+      const cssH = asciiCanvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (asciiCanvas.width !== pw || asciiCanvas.height !== ph) {
+        asciiCanvas.width = pw;
+        asciiCanvas.height = ph;
+      }
+      asciiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      asciiCtx.clearRect(0, 0, cssW, cssH);
+
+      const cellW = cssW / ASCII_GRID_COLS;
+      const cellH = cssH / ASCII_GRID_ROWS;
+      const fontPx = Math.max(8, Math.round(cellH * 0.94));
+      asciiCtx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      asciiCtx.textAlign = "center";
+      asciiCtx.textBaseline = "middle";
+
+      activeBlobs = drawClusterList(activeBlobs, nowMs, cellW, cellH, asciiCtx);
+      trailDabs = drawClusterList(trailDabs, nowMs, cellW, cellH, asciiCtx);
 
       asciiCtx.globalAlpha = 1;
-      activeBlobs = surviving;
       lensEl.dataset.crtBlobCount = String(activeBlobs.length);
+      lensEl.dataset.crtTrailCount = String(trailDabs.length);
     };
 
     const runStepLoop = () => {
       stepTimer = 0;
-      if (disposed || !isActive || activeBlobs.length === 0) {
-        if (activeBlobs.length === 0) clearAsciiCanvas();
+      if (
+        disposed ||
+        !isActive ||
+        (activeBlobs.length === 0 && trailDabs.length === 0)
+      ) {
+        if (activeBlobs.length === 0 && trailDabs.length === 0) {
+          clearAsciiCanvas();
+        }
         return;
       }
       tickCount++;
       renderBlobs(performance.now());
-      if (activeBlobs.length > 0) {
+      if (activeBlobs.length > 0 || trailDabs.length > 0) {
         stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
       } else {
         clearAsciiCanvas();
       }
+    };
+
+    const ensureStepLoop = () => {
+      if (!stepTimer && !disposed && isActive) {
+        stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
+      }
+    };
+
+    const spawnTrailDab = (localX: number, localY: number, rectW: number, rectH: number, nowMs: number) => {
+      const nx = (localX / rectW) * 2 - 1;
+      const ny = (localY / rectH) * 2 - 1;
+      if (nx * nx + ny * ny > 0.96) return;
+
+      const cx = (localX / rectW) * ASCII_GRID_COLS - 0.5;
+      const cy = (localY / rectH) * ASCII_GRID_ROWS - 0.5;
+      trailDabs.push({
+        cx,
+        cy,
+        rx: 1.15 + Math.random() * 0.4,
+        ry: 1.0 + Math.random() * 0.35,
+        phase1: Math.random() * Math.PI * 2,
+        phase2: Math.random() * Math.PI * 2,
+        spawnMs: nowMs,
+        spreadMs: 0,
+        holdMs: ASCII_TRAIL_OPEN_MS,
+        dissolveMs: ASCII_TRAIL_DISSOLVE_MS,
+        seed: seedCounter++,
+        allowFace: true,
+      });
+      if (trailDabs.length > ASCII_TRAIL_MAX) {
+        trailDabs.splice(0, trailDabs.length - ASCII_TRAIL_MAX);
+      }
+    };
+
+    const handlePointerEvent = (event: PointerEvent) => {
+      if (!isActive || reduced || event.pointerType !== "mouse" || !event.isPrimary) {
+        return;
+      }
+      if (!stageHost) return;
+      const rect = stageHost.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const nowMs = performance.now();
+
+      if (event.type === "pointerenter" || !lastTrailPos) {
+        colors = readAsciiColors();
+        spawnTrailDab(x, y, rect.width, rect.height, nowMs);
+        lastTrailPos = { x, y };
+      } else {
+        const dx = x - lastTrailPos.x;
+        const dy = y - lastTrailPos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < ASCII_TRAIL_STEP_PX) return;
+
+        colors = readAsciiColors();
+        const steps = Math.min(8, Math.floor(dist / ASCII_TRAIL_STEP_PX));
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          spawnTrailDab(
+            lastTrailPos.x + dx * t,
+            lastTrailPos.y + dy * t,
+            rect.width,
+            rect.height,
+            nowMs,
+          );
+        }
+        lastTrailPos = { x, y };
+      }
+
+      lensEl.dataset.crtTrailCount = String(trailDabs.length);
+      renderBlobs(nowMs);
+      ensureStepLoop();
+    };
+
+    const handlePointerLeave = () => {
+      lastTrailPos = null;
     };
 
     const spawnBurst = () => {
@@ -419,9 +537,7 @@ function CrtPixelPortraitLens({
         }
         lensEl.dataset.crtBlobCount = String(activeBlobs.length);
         renderBlobs(nowMs);
-        if (!stepTimer) {
-          stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
-        }
+        ensureStepLoop();
       }
       scheduleNextBurst(false, maxBurstSpanMs);
     };
@@ -483,6 +599,12 @@ function CrtPixelPortraitLens({
       shellHost.addEventListener("burin:light-sweep", handleSettle);
     }
 
+    if (stageHost && !reduced) {
+      stageHost.addEventListener("pointerenter", handlePointerEvent);
+      stageHost.addEventListener("pointermove", handlePointerEvent);
+      stageHost.addEventListener("pointerleave", handlePointerLeave);
+    }
+
     document.addEventListener("visibilitychange", syncActive);
     syncActive();
 
@@ -493,6 +615,11 @@ function CrtPixelPortraitLens({
       io.disconnect();
       shellObserver?.disconnect();
       shellHost?.removeEventListener("burin:light-sweep", handleSettle);
+      if (stageHost && !reduced) {
+        stageHost.removeEventListener("pointerenter", handlePointerEvent);
+        stageHost.removeEventListener("pointermove", handlePointerEvent);
+        stageHost.removeEventListener("pointerleave", handlePointerLeave);
+      }
       document.removeEventListener("visibilitychange", syncActive);
     };
   }, []);
@@ -641,6 +768,7 @@ function CrtPixelPortraitLens({
       data-crt-active="false"
       data-crt-settle="false"
       data-crt-blob-count="0"
+      data-crt-trail-count="0"
       className="crt-pfp-lens relative h-full w-full"
     >
       <div
