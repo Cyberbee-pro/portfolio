@@ -15,6 +15,7 @@ import type {
   PublicSkill,
 } from "@/lib/about-core";
 import { CrtMonitorStage } from "@/components/CrtMonitorStage";
+import { GradientText } from "@/components/ui/GradientText";
 import { GridPulse } from "@/components/ui/grid-pulse";
 import { HoloMosaic } from "@/components/ui/HoloMosaic";
 import { ProjectsSection } from "@/components/ProjectsSection";
@@ -41,6 +42,15 @@ import {
   parseStageHash,
   type StageId,
 } from "@/lib/stage-registry";
+
+const HERO_PROMPT_RAINBOW = [
+  "var(--gt-rainbow-1)",
+  "var(--gt-rainbow-2)",
+  "var(--gt-rainbow-3)",
+  "var(--gt-rainbow-4)",
+  "var(--gt-rainbow-5)",
+  "var(--gt-rainbow-6)",
+];
 
 interface HeroRevealStageProps {
   siteConfig: PublicSiteConfig;
@@ -952,9 +962,21 @@ export function HeroRevealStage({
                 <p
                   ref={promptRef}
                   data-hero-prompt
-                  className="mt-[var(--prompt-gap)] text-[length:var(--prompt-size)] font-normal leading-[1.25] tracking-[0.02em] text-[var(--ink-muted)]"
+                  className="mt-[var(--prompt-gap)] text-[length:var(--prompt-size)] font-bold leading-[1.25] tracking-[0.03em]"
                 >
-                  scroll to continue
+                  <GradientText
+                    colors={HERO_PROMPT_RAINBOW}
+                    variant="linear"
+                    yoyo={false}
+                    angle={90}
+                    scale={2.5}
+                    animationSpeed={5}
+                    glow={0}
+                    showBorder={false}
+                    paused={isScreenActive}
+                  >
+                    scroll to continue
+                  </GradientText>
                 </p>
               </div>
 

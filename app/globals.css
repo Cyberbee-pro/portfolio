@@ -224,6 +224,24 @@
   --prompt-size: calc(var(--title-size) / (var(--phi) * var(--phi)));
   --prompt-gap: calc(var(--shadow-offset-y) + (var(--title-size) / var(--phi)));
 
+  /* GradientText default & 6-stop rainbow tokens */
+  --gt-default-1: #fbf7f8;
+  --gt-default-2: #f33598;
+  --gt-default-3: #22d3ee;
+  --gt-rainbow-1: #ff4d6d;
+  --gt-rainbow-2: #ff9e44;
+  --gt-rainbow-3: #ffe66d;
+  --gt-rainbow-4: #4dff9e;
+  --gt-rainbow-5: #22d3ee;
+  --gt-rainbow-6: #a855f7;
+  --gt-gradient: repeating-linear-gradient(
+    90deg,
+    var(--gt-default-1) 0%,
+    var(--gt-default-2) 50%,
+    var(--gt-default-3) 100%,
+    var(--gt-default-1) 200%
+  );
+
   /* SkillsSection & SkillLabel tokens */
   --skills-section-max-w: 72rem;
   --skills-grid-gap: 1rem;
@@ -1813,6 +1831,60 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
 [data-hero-black-layer] {
   transform: scaleX(0) scaleY(0.9);
   opacity: 0.01;
+}
+
+/* GradientText reusable animated gradient label */
+.gradient-text {
+  position: relative;
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.gradient-text[data-show-border="true"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.gradient-text__border {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--gt-border-width, 1px);
+  background-image: var(--gt-gradient);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.gradient-text__glow {
+  position: absolute;
+  inset: 0;
+  background-image: var(--gt-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: blur(var(--gt-glow-blur, 10px));
+  opacity: 0.65;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gradient-text__text {
+  position: relative;
+  display: inline-block;
+  background-image: var(--gt-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 [data-hero-prompt] {
