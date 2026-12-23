@@ -5,38 +5,6 @@ import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { PublicSiteConfig } from "@/lib/about-core";
 import { cn } from "@/lib/utils";
 
-const DEG = Math.PI / 180;
-const RADIUS_FRAC = 0.495;
-const MERIDIANS = 80;
-const MERIDIAN_STEP = 4.5 * DEG;
-const LAT_MIN = -88 * DEG;
-const LAT_STEP = 1.5 * DEG;
-const LAT_N = 118;
-const WIDTH_A = 3.0;
-const SHADE_POW = 3.0;
-const PARALLELS = 25;
-const PARALLEL_STEP = 6 * DEG;
-const PARALLEL_MIN = -72 * DEG;
-const LON_N = 240;
-const LON_STEP = 1.5 * DEG;
-const CROSS_THRESHOLD = 0.2;
-const WIDTH_B = 1.8;
-const ALPHA_A = 0.9;
-const ALPHA_B = 0.75;
-const ALPHA_SILHOUETTE = 0.35;
-const SILHOUETTE_W = 1.1;
-const SPIN = 0.06;
-const AZ_PERIOD = 26;
-const EL_PERIOD = 19;
-const LIGHT_TAU = 0.45;
-const POINTER_Z = 0.62;
-const DT_MAX = 1 / 30;
-const BUF = 260;
-
-const AXIAL_TILT = 22 * DEG;
-const COS_TILT = Math.cos(AXIAL_TILT);
-const SIN_TILT = Math.sin(AXIAL_TILT);
-
 function readCssFloat(
   styles: CSSStyleDeclaration,
   token: string,
@@ -75,7 +43,12 @@ function readBurinMotionConfig() {
     jobGlideX: readCssFloat(styles, "--burin-job-glide-x", -14),
     recoilX: readCssFloat(styles, "--burin-recoil-x", -6),
     pfpEnterScale: readCssFloat(styles, "--burin-pfp-enter-scale", 1.32),
-    pfpOpacity: readCssFloat(styles, "--burin-pfp-opacity", 0.46),
+    pfpOpacity: readCssFloat(styles, "--burin-pfp-opacity", 0.96),
+    crtPixelGrid: Math.max(
+      48,
+      Math.round(readCssFloat(styles, "--crt-pfp-pixel-grid", 88)),
+    ),
+    crtSettleMs: readCssFloat(styles, "--crt-pfp-settle-ms", 220),
     circleClipClosed:
       styles.getPropertyValue("--burin-circle-clip-closed").trim() ||
       "circle(0% at 50% 50%)",
@@ -106,375 +79,258 @@ function setRevealedFlag(
   }
 }
 
-function stripToPath(buf: Float64Array, len: number): Path2D | null {
-  if (len < 2) return null;
-  const path = new Path2D();
-  for (let pass = 0; pass < 2; pass++) {
-    const start = pass === 0 ? 0 : len - 1;
-    const end = pass === 0 ? len : -1;
-    const step = pass === 0 ? 1 : -1;
-    const side = pass === 0 ? 1 : -1;
-    for (let i = start; i !== end; i += step) {
-      const i0 = Math.max(0, i - 1);
-      const i1 = Math.min(len - 1, i + 1);
-      const tx = buf[i1 * 3] - buf[i0 * 3];
-      const ty = buf[i1 * 3 + 1] - buf[i0 * 3 + 1];
-      const mag = Math.hypot(tx, ty) || 1;
-      const nx = -ty / mag;
-      const ny = tx / mag;
-      const px = buf[i * 3] + nx * buf[i * 3 + 2] * side;
-      const py = buf[i * 3 + 1] + ny * buf[i * 3 + 2] * side;
-      if (pass === 0 && i === 0) {
-        path.moveTo(px, py);
-      } else {
-        path.lineTo(px, py);
-      }
-    }
-  }
-  path.closePath();
-  return path;
-}
-
 function cleanCopy(text: string): string {
   return text.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
 }
 
 /**
- * Interactive two-pass copperplate burin engraving canvas.
- * Pauses offscreen / inactive loops and resolves ink and sweep timing from globals.css.
+ * Retro CRT pixel lens rendering the live full-RGB portrait through a sharp
+ * low-res offscreen mosaic buffer (`imageSmoothingEnabled = false`), subtle
+ * scanlines, RGB phosphor aperture grille, curved glass sheen/vignette,
+ * restrained rim chromatic split, and a compositor-only phosphor refresh sweep.
+ * Pauses completely offscreen / off `#bio` and under `prefers-reduced-motion: reduce`.
  */
-function BurinHatchCanvas({ className }: { className?: string }) {
+function CrtPixelPortraitLens({
+  pfpImgRef,
+  pfpUrl,
+  name,
+  showPortrait,
+  onPortraitError,
+}: {
+  pfpImgRef: React.RefObject<HTMLDivElement | null>;
+  pfpUrl: string | null;
+  name: string;
+  showPortrait: boolean;
+  onPortraitError: () => void;
+}) {
+  const lensRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [fallbackVisible, setFallbackVisible] = useState(false);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
+    const lensEl = lensRef.current;
+    if (!lensEl) return;
 
-    const shellHost = canvas.closest<HTMLElement>("[data-crt-screen-shell]");
+    const shellHost = lensEl.closest<HTMLElement>("[data-crt-screen-shell]");
     const isShellActive = () =>
       !shellHost || shellHost.dataset.active === "true";
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
-    const { lightSweepMs, spinSurge } = readBurinMotionConfig();
-    const sweepDurationSec = lightSweepMs * 0.001;
+    const { crtSettleMs } = readBurinMotionConfig();
 
-    let width = 0;
-    let height = 0;
-    let ink = getComputedStyle(canvas).color;
-    let disposed = false;
-    let rafId = 0;
     let visible = true;
+    let settleTimer = 0;
 
-    let pointerX = 0;
-    let pointerY = 0;
-    let hasPointer = false;
-    let sweepRemaining = 0;
-    let lx = 0.48;
-    let ly = 0.42;
-    let lz = 0.77;
-    let elapsed = 0;
-    let spinAccum = 0;
-    let prevTime = performance.now();
-
-    const stripBuf = new Float64Array(BUF * 3);
-
-    const drawPass = (
-      curves: number,
-      samples: number,
-      alpha: number,
-      baseWidth: number,
-      isMeridian: boolean,
-      spin: number,
-      cx: number,
-      cy: number,
-      radius: number,
-    ) => {
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = ink;
-
-      for (let c = 0; c < curves; c++) {
-        let len = 0;
-        const flush = () => {
-          const path = stripToPath(stripBuf, len);
-          if (path) ctx.fill(path);
-          len = 0;
-        };
-
-        for (let s = 0; s < samples; s++) {
-          const lat = isMeridian
-            ? LAT_MIN + s * LAT_STEP
-            : PARALLEL_MIN + c * PARALLEL_STEP;
-          const lon = isMeridian
-            ? c * MERIDIAN_STEP + spin
-            : s * LON_STEP + spin;
-
-          const cosLat = Math.cos(lat);
-          const ux = cosLat * Math.cos(lon);
-          const uy = Math.sin(lat);
-          const uz = cosLat * Math.sin(lon);
-
-          const ty = uy * COS_TILT - uz * SIN_TILT;
-          const tz = uy * SIN_TILT + uz * COS_TILT;
-
-          if (tz <= 0) {
-            flush();
-            continue;
-          }
-
-          const ndotl = Math.max(0, Math.min(1, ux * lx + ty * ly + tz * lz));
-          const shade = Math.pow(1 - ndotl, SHADE_POW);
-
-          if (!isMeridian && shade < CROSS_THRESHOLD) {
-            flush();
-            continue;
-          }
-
-          const hw = Math.max(0.18, shade * baseWidth * 0.5);
-          stripBuf[len * 3] = cx + ux * radius;
-          stripBuf[len * 3 + 1] = cy - ty * radius;
-          stripBuf[len * 3 + 2] = hw;
-          len++;
-
-          if (len >= BUF - 1) {
-            flush();
-            stripBuf[0] = cx + ux * radius;
-            stripBuf[1] = cy - ty * radius;
-            stripBuf[2] = hw;
-            len = 1;
-          }
-        }
-        flush();
-      }
+    const syncActive = () => {
+      const active =
+        !reduced && visible && !document.hidden && isShellActive();
+      lensEl.dataset.crtActive = active ? "true" : "false";
     };
 
-    const renderFrame = (spinAngle: number) => {
-      if (width === 0 || height === 0) return;
-      ctx.clearRect(0, 0, width, height);
-
-      const cx = width * 0.5;
-      const cy = height * 0.5;
-      const radius = Math.min(width, height) * RADIUS_FRAC;
-
-      drawPass(
-        MERIDIANS,
-        LAT_N,
-        ALPHA_A,
-        WIDTH_A,
-        true,
-        spinAngle,
-        cx,
-        cy,
-        radius,
-      );
-
-      drawPass(
-        PARALLELS,
-        LON_N,
-        ALPHA_B,
-        WIDTH_B,
-        false,
-        spinAngle,
-        cx,
-        cy,
-        radius,
-      );
-
-      ctx.globalAlpha = ALPHA_SILHOUETTE;
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = SILHOUETTE_W;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+    const handleSettle = () => {
+      if (reduced || !isShellActive()) return;
+      if (settleTimer) window.clearTimeout(settleTimer);
+      lensEl.dataset.crtSettle = "false";
+      void lensEl.offsetWidth;
+      lensEl.dataset.crtSettle = "true";
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0;
+        lensEl.dataset.crtSettle = "false";
+      }, crtSettleMs + 40);
     };
-
-    const syncSize = () => {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      if (width === 0 || height === 0) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ink = getComputedStyle(canvas).color;
-    };
-
-    const stopLoop = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
-
-    const tick = (now: number) => {
-      rafId = 0;
-      if (
-        disposed ||
-        reduced ||
-        !visible ||
-        document.hidden ||
-        !isShellActive()
-      ) {
-        return;
-      }
-      const dt = Math.min(DT_MAX, Math.max(0.001, (now - prevTime) * 0.001));
-      prevTime = now;
-      elapsed += dt;
-
-      let tx: number;
-      let ty: number;
-      let tz: number;
-      let tau = LIGHT_TAU;
-      let spinMult = 1;
-
-      if (sweepRemaining > 0) {
-        sweepRemaining = Math.max(0, sweepRemaining - dt);
-        const rawProgress =
-          1 - sweepRemaining / Math.max(0.05, sweepDurationSec);
-        const easedSweep = 1 - Math.pow(1 - rawProgress, 3);
-        // Eclipse sweep: edge-lit crescent (-1.48 rad) sweeping across to resting angle (+0.52 rad)
-        const sweepAz = -1.48 + 2.0 * easedSweep;
-        tx = Math.sin(sweepAz);
-        ty = 0.42;
-        tz = Math.cos(sweepAz) * (0.18 + 0.59 * easedSweep);
-        tau = LIGHT_TAU * 0.28;
-        spinMult = 1 + (spinSurge - 1) * Math.pow(1 - rawProgress, 2);
-      } else if (hasPointer) {
-        tx = pointerX;
-        ty = -pointerY;
-        tz = POINTER_Z;
-      } else {
-        const az = (elapsed / AZ_PERIOD) * Math.PI * 2;
-        const el = Math.sin((elapsed / EL_PERIOD) * Math.PI * 2) * 0.42 + 0.36;
-        const ce = Math.cos(el);
-        tx = ce * Math.sin(az);
-        ty = Math.sin(el);
-        tz = Math.max(0.32, ce * Math.cos(az));
-      }
-
-      spinAccum += dt * SPIN * spinMult;
-      const len = Math.hypot(tx, ty, tz) || 1;
-      const alpha = 1 - Math.exp(-dt / tau);
-      lx += (tx / len - lx) * alpha;
-      ly += (ty / len - ly) * alpha;
-      lz += (tz / len - lz) * alpha;
-
-      renderFrame(spinAccum);
-      rafId = requestAnimationFrame(tick);
-    };
-
-    const wake = () => {
-      if (
-        !disposed &&
-        !reduced &&
-        !rafId &&
-        visible &&
-        !document.hidden &&
-        isShellActive()
-      ) {
-        prevTime = performance.now();
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-
-    const handleLightSweep = () => {
-      if (!reduced && !disposed) {
-        sweepRemaining = sweepDurationSec;
-        wake();
-      }
-    };
-
-    const onPointerMove = (event: PointerEvent) => {
-      if (!isShellActive() || width === 0 || height === 0) return;
-      const rect = canvas.getBoundingClientRect();
-      const radius = Math.max(
-        1,
-        Math.min(rect.width, rect.height) * RADIUS_FRAC,
-      );
-      const dx = event.clientX - (rect.left + rect.width * 0.5);
-      const dy = event.clientY - (rect.top + rect.height * 0.5);
-      if (Math.hypot(dx, dy) <= radius * 2.2) {
-        hasPointer = true;
-        pointerX = Math.max(-1.2, Math.min(1.2, dx / radius));
-        pointerY = Math.max(-1.2, Math.min(1.2, dy / radius));
-      } else {
-        hasPointer = false;
-      }
-    };
-
-    const onPointerLeave = () => {
-      hasPointer = false;
-    };
-
-    const ro = new ResizeObserver(() => {
-      syncSize();
-      renderFrame(reduced ? 2.4 : spinAccum);
-      wake();
-    });
-    ro.observe(canvas);
 
     const io = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? true;
-      if (!visible) stopLoop();
-      else wake();
+      syncActive();
     });
-    io.observe(canvas);
+    io.observe(lensEl);
 
     const shellObserver = shellHost
-      ? new MutationObserver(() => {
-          if (isShellActive()) {
-            wake();
-          } else {
-            stopLoop();
-          }
-        })
+      ? new MutationObserver(syncActive)
       : null;
     if (shellHost && shellObserver) {
       shellObserver.observe(shellHost, {
         attributes: true,
         attributeFilter: ["data-active"],
       });
-      shellHost.addEventListener("burin:light-sweep", handleLightSweep);
+      shellHost.addEventListener("burin:light-sweep", handleSettle);
     }
 
-    document.addEventListener("visibilitychange", wake);
-    if (!reduced) {
-      window.addEventListener("pointermove", onPointerMove, { passive: true });
-      document.addEventListener("pointerleave", onPointerLeave, {
-        passive: true,
-      });
-    }
-
-    syncSize();
-    renderFrame(reduced ? 2.4 : 0);
-    wake();
+    document.addEventListener("visibilitychange", syncActive);
+    syncActive();
 
     return () => {
-      disposed = true;
-      stopLoop();
-      ro.disconnect();
+      if (settleTimer) window.clearTimeout(settleTimer);
       io.disconnect();
       shellObserver?.disconnect();
-      shellHost?.removeEventListener("burin:light-sweep", handleLightSweep);
-      document.removeEventListener("visibilitychange", wake);
-      if (!reduced) {
-        window.removeEventListener("pointermove", onPointerMove);
-        document.removeEventListener("pointerleave", onPointerLeave);
-      }
+      shellHost?.removeEventListener("burin:light-sweep", handleSettle);
+      document.removeEventListener("visibilitychange", syncActive);
     };
   }, []);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx || !showPortrait || !pfpUrl) return;
+
+    let disposed = false;
+    let objectUrl: string | null = null;
+    let sourceImg: HTMLImageElement | null = null;
+    const { crtPixelGrid } = readBurinMotionConfig();
+    const offscreen = document.createElement("canvas");
+    offscreen.width = crtPixelGrid;
+    offscreen.height = crtPixelGrid;
+    const offCtx = offscreen.getContext("2d");
+    if (!offCtx) return;
+
+    const drawPixelated = () => {
+      if (disposed || !sourceImg) return;
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr);
+      const ph = Math.round(cssH * dpr);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+
+      const nw = sourceImg.naturalWidth;
+      const nh = sourceImg.naturalHeight;
+      if (nw <= 0 || nh <= 0) return;
+
+      // Center-crop source image to square before downsampling for crisp uniform pixel blocks
+      const side = Math.min(nw, nh);
+      const sx = (nw - side) * 0.5;
+      const sy = (nh - side) * 0.5;
+
+      offCtx.clearRect(0, 0, crtPixelGrid, crtPixelGrid);
+      offCtx.imageSmoothingEnabled = true;
+      offCtx.imageSmoothingQuality = "high";
+      offCtx.drawImage(
+        sourceImg,
+        sx,
+        sy,
+        side,
+        side,
+        0,
+        0,
+        crtPixelGrid,
+        crtPixelGrid,
+      );
+
+      ctx.clearRect(0, 0, pw, ph);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(offscreen, 0, 0, pw, ph);
+    };
+
+    const loadPortrait = async () => {
+      try {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        const resp = await fetch(pfpUrl);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        if (disposed) return;
+        objectUrl = URL.createObjectURL(blob);
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("Portrait decode failed"));
+          img.src = objectUrl ?? "";
+        });
+        if (disposed) return;
+        sourceImg = img;
+        setFallbackVisible(false);
+        drawPixelated();
+      } catch {
+        if (!disposed) setFallbackVisible(true);
+      }
+    };
+
+    const ro = new ResizeObserver(() => {
+      if (sourceImg) drawPixelated();
+    });
+    ro.observe(canvas);
+    void loadPortrait();
+
+    return () => {
+      disposed = true;
+      ro.disconnect();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [pfpUrl, showPortrait]);
+
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label="Interactive engraved sphere"
-      className={cn(
-        "relative z-10 block h-full w-full text-[var(--burin-ink)]",
-        className,
-      )}
-    />
+    <div
+      ref={lensRef}
+      data-crt-pfp-lens
+      data-crt-active="false"
+      data-crt-settle="false"
+      className="crt-pfp-lens relative h-full w-full"
+    >
+      <div
+        ref={pfpImgRef}
+        data-burin-pfp-img
+        className="absolute inset-0 z-0 h-full w-full overflow-hidden rounded-[var(--radius-circle)]"
+        style={{
+          maskImage: "var(--burin-pfp-mask)",
+          WebkitMaskImage: "var(--burin-pfp-mask)",
+        }}
+      >
+        {showPortrait && pfpUrl && (
+          <>
+            <canvas
+              ref={canvasRef}
+              data-crt-pfp-canvas
+              role="img"
+              aria-label={`${name} pixelated CRT portrait`}
+              className={cn(
+                "crt-pfp-canvas",
+                fallbackVisible && "opacity-0",
+              )}
+              style={{ filter: "var(--burin-pfp-filter)" }}
+            />
+            {fallbackVisible && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={pfpUrl}
+                alt={`${name} portrait`}
+                decoding="async"
+                onError={onPortraitError}
+                className="absolute inset-0 h-full w-full object-cover"
+                style={{ filter: "var(--burin-pfp-filter)" }}
+              />
+            )}
+          </>
+        )}
+      </div>
+      <div
+        aria-hidden="true"
+        data-crt-scanlines
+        className="crt-pfp-scanlines absolute inset-0 z-10 rounded-[var(--radius-circle)]"
+      />
+      <div
+        aria-hidden="true"
+        data-crt-grille
+        className="crt-pfp-grille absolute inset-0 z-20 rounded-[var(--radius-circle)]"
+      />
+      <div
+        aria-hidden="true"
+        data-crt-sweep
+        className="crt-pfp-sweep z-30"
+      />
+      <div
+        aria-hidden="true"
+        className="crt-pfp-sheen absolute inset-0 z-40 rounded-[var(--radius-circle)]"
+      />
+      <div
+        aria-hidden="true"
+        className="crt-pfp-vignette absolute inset-0 z-50"
+      />
+    </div>
   );
 }
 
@@ -489,7 +345,7 @@ function BurinPortraitStage({
 }: {
   pinkRef: React.RefObject<HTMLDivElement | null>;
   stageRef: React.RefObject<HTMLDivElement | null>;
-  pfpImgRef: React.RefObject<HTMLImageElement | null>;
+  pfpImgRef: React.RefObject<HTMLDivElement | null>;
   pfpUrl: string | null;
   name: string;
   showPortrait: boolean;
@@ -510,31 +366,13 @@ function BurinPortraitStage({
         data-grid-avoid
         className="burin-press-black relative z-[1] h-full w-full isolate overflow-hidden rounded-[var(--radius-circle)] bg-[var(--bg-surface)] shadow-none"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[var(--radius-circle)]"
-        >
-          {showPortrait && pfpUrl && (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                ref={pfpImgRef}
-                data-burin-pfp-img
-                src={pfpUrl}
-                alt={`${name} portrait`}
-                decoding="async"
-                onError={onPortraitError}
-                className="h-full w-full object-cover"
-                style={{
-                  filter: "var(--burin-pfp-filter)",
-                  maskImage: "var(--burin-pfp-mask)",
-                  WebkitMaskImage: "var(--burin-pfp-mask)",
-                }}
-              />
-            </>
-          )}
-        </div>
-        <BurinHatchCanvas className="absolute inset-0 z-10 h-full w-full" />
+        <CrtPixelPortraitLens
+          pfpImgRef={pfpImgRef}
+          pfpUrl={pfpUrl}
+          name={name}
+          showPortrait={showPortrait}
+          onPortraitError={onPortraitError}
+        />
       </div>
     </div>
   );
@@ -573,7 +411,7 @@ export function HeroBurinHatch({
 
   const circlePinkRef = useRef<HTMLDivElement>(null);
   const circleStageRef = useRef<HTMLDivElement>(null);
-  const pfpImgRef = useRef<HTMLImageElement>(null);
+  const pfpImgRef = useRef<HTMLDivElement>(null);
   const pfpFailSrcRef = useRef<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
