@@ -103,25 +103,24 @@
   );
   /* Retro CRT pixel lens tokens for #bio circular PFP */
   --crt-pfp-pixel-grid: 88;
-  --crt-pfp-bulge: 0.30;
-  --crt-pfp-scanline: rgba(3, 3, 6, 0.28);
+  --crt-pfp-scanline: rgba(3, 3, 6, 0.22);
   --crt-pfp-scanline-pitch: 1.5;
-  --crt-pfp-phosphor-r: rgba(255, 68, 102, 0.14);
-  --crt-pfp-phosphor-g: rgba(74, 255, 168, 0.11);
-  --crt-pfp-phosphor-b: rgba(56, 198, 255, 0.14);
-  --crt-pfp-vignette-edge: rgba(2, 2, 5, 0.68);
-  --crt-pfp-vignette-inner: rgba(2, 2, 6, 0.28);
-  --crt-pfp-vignette-rim: rgba(251, 247, 248, 0.2);
-  --crt-pfp-sheen: rgba(255, 252, 254, 0.3);
-  --crt-pfp-sheen-soft: rgba(255, 252, 254, 0.08);
-  --crt-pfp-chroma-r: rgba(255, 56, 100, 0.42);
-  --crt-pfp-chroma-c: rgba(34, 211, 238, 0.42);
-  --crt-pfp-ascii-bg: rgba(7, 5, 10, 0.56);
-  --crt-pfp-ascii-glyph: rgba(242, 247, 246, 0.92);
-  --crt-pfp-ascii-hot: rgba(243, 53, 152, 0.9);
-  --crt-pfp-ascii-chroma-r: rgba(255, 56, 100, 0.55);
-  --crt-pfp-ascii-chroma-c: rgba(34, 211, 238, 0.55);
-  --crt-pfp-sweep-color: rgba(251, 247, 248, 0.13);
+  --crt-pfp-phosphor-r: rgba(255, 68, 102, 0.13);
+  --crt-pfp-phosphor-g: rgba(74, 255, 168, 0.1);
+  --crt-pfp-phosphor-b: rgba(56, 198, 255, 0.13);
+  --crt-pfp-vignette-edge: rgba(2, 2, 5, 0.44);
+  --crt-pfp-vignette-inner: rgba(2, 2, 6, 0.12);
+  --crt-pfp-vignette-rim: rgba(251, 247, 248, 0.18);
+  --crt-pfp-sheen: rgba(255, 252, 254, 0.22);
+  --crt-pfp-sheen-soft: rgba(255, 252, 254, 0.06);
+  --crt-pfp-chroma-r: rgba(255, 56, 100, 0.36);
+  --crt-pfp-chroma-c: rgba(34, 211, 238, 0.36);
+  --crt-pfp-ascii-bg: rgba(7, 5, 10, 0.72);
+  --crt-pfp-ascii-glyph: rgba(246, 250, 248, 0.96);
+  --crt-pfp-ascii-hot: rgba(243, 53, 152, 0.96);
+  --crt-pfp-ascii-chroma-r: rgba(255, 56, 100, 0.68);
+  --crt-pfp-ascii-chroma-c: rgba(34, 211, 238, 0.68);
+  --crt-pfp-sweep-color: rgba(251, 247, 248, 0.12);
   --crt-pfp-sweep-ms: 5600ms;
   --crt-pfp-settle-ms: 220ms;
 
@@ -1901,25 +1900,25 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   border-radius: var(--radius-circle);
   background: radial-gradient(
     circle at 50% 50%,
-    transparent 56%,
-    var(--crt-pfp-vignette-inner) 80%,
+    transparent 64%,
+    var(--crt-pfp-vignette-inner) 85%,
     var(--crt-pfp-vignette-edge) 100%
   );
   box-shadow:
-    inset 2px 0 3px var(--crt-pfp-chroma-r),
-    inset -2px 0 3px var(--crt-pfp-chroma-c),
+    inset 1.5px 0 2px var(--crt-pfp-chroma-r),
+    inset -1.5px 0 2px var(--crt-pfp-chroma-c),
     inset 0 0 0 1px var(--crt-pfp-vignette-rim),
-    inset 0 0 42px var(--crt-pfp-vignette-edge);
+    inset 0 0 26px var(--crt-pfp-vignette-edge);
   transition: box-shadow 180ms var(--ease-mechanical);
   pointer-events: none;
 }
 
 .burin-press-card:hover .crt-pfp-vignette {
   box-shadow:
-    inset 3px 0 4px var(--crt-pfp-chroma-r),
-    inset -3px 0 4px var(--crt-pfp-chroma-c),
+    inset 2.25px 0 3px var(--crt-pfp-chroma-r),
+    inset -2.25px 0 3px var(--crt-pfp-chroma-c),
     inset 0 0 0 1px var(--crt-pfp-vignette-rim),
-    inset 0 0 46px var(--crt-pfp-vignette-edge);
+    inset 0 0 30px var(--crt-pfp-vignette-edge);
 }
 
 @keyframes crt-pfp-sweep-move {
