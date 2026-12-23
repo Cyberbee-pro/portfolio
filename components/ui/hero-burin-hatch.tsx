@@ -92,10 +92,12 @@ const ASCII_GRID_ROWS = 28;
 const ASCII_LIGHT_GLYPHS = [".", ":", "~"];
 const ASCII_MID_GLYPHS = ["+", "=", "%"];
 const ASCII_DENSE_GLYPHS = ["#", "@"];
-const ASCII_FIRST_MIN_MS = 2000;
-const ASCII_FIRST_JITTER_MS = 700;
-const ASCII_EVENT_MIN_MS = 18000;
-const ASCII_EVENT_JITTER_MS = 4000;
+const ASCII_FIRST_MIN_MS = 600;
+const ASCII_FIRST_JITTER_MS = 600;
+const ASCII_EVENT_MIN_MS = 3000;
+const ASCII_EVENT_JITTER_MS = 1200;
+const ASCII_MIN_CLEAR_GAP_MS = 450;
+const ASCII_PAIR_STAGGER_MS = 90;
 const ASCII_STEP_INTERVAL_MS = 84; // ~12 fps hold mutation (no harsh strobing)
 const ASCII_MAX_BLOBS = 2;
 
@@ -129,10 +131,13 @@ function createAsciiBlob(
   nowMs: number,
   seed: number,
 ): AsciiBlob {
-  const spreadMs = 550 + Math.random() * 230;
-  const dissolveMs = 650 + Math.random() * 230;
-  const totalTargetMs = 3200 + Math.random() * 2600;
-  const holdMs = Math.max(1800, totalTargetMs - spreadMs - dissolveMs);
+  const spreadMs = 300 + Math.random() * 150;
+  const dissolveMs = 400 + Math.random() * 200;
+  const totalTargetMs = 1600 + Math.random() * 900;
+  const holdMs = Math.max(
+    800,
+    Math.min(1450, totalTargetMs - spreadMs - dissolveMs),
+  );
   return {
     cx: anchor.cx + (Math.random() - 0.5) * 0.9,
     cy: anchor.cy + (Math.random() - 0.5) * 0.9,
@@ -386,6 +391,7 @@ function CrtPixelPortraitLens({
       colors = readAsciiColors();
       const nowMs = performance.now();
       const availableSlots = ASCII_MAX_BLOBS - activeBlobs.length;
+      let maxBurstSpanMs = 0;
       if (availableSlots > 0) {
         const shuffled = [...ASCII_ANCHORS].sort(() => Math.random() - 0.5);
         const firstAnchor = shuffled[0];
@@ -394,10 +400,22 @@ function CrtPixelPortraitLens({
         );
         if (availableSlots >= 2 && secondAnchor) {
           // Strict pair: 1 small + 1 noticeably larger blob
-          activeBlobs.push(createAsciiBlob(firstAnchor, false, nowMs, seedCounter++));
-          activeBlobs.push(createAsciiBlob(secondAnchor, true, nowMs + 120, seedCounter++));
+          const small = createAsciiBlob(firstAnchor, false, nowMs, seedCounter++);
+          const large = createAsciiBlob(
+            secondAnchor,
+            true,
+            nowMs + ASCII_PAIR_STAGGER_MS,
+            seedCounter++,
+          );
+          activeBlobs.push(small, large);
+          maxBurstSpanMs = Math.max(
+            small.spreadMs + small.holdMs + small.dissolveMs,
+            ASCII_PAIR_STAGGER_MS + large.spreadMs + large.holdMs + large.dissolveMs,
+          );
         } else {
-          activeBlobs.push(createAsciiBlob(firstAnchor, true, nowMs, seedCounter++));
+          const single = createAsciiBlob(firstAnchor, true, nowMs, seedCounter++);
+          activeBlobs.push(single);
+          maxBurstSpanMs = single.spreadMs + single.holdMs + single.dissolveMs;
         }
         lensEl.dataset.crtBlobCount = String(activeBlobs.length);
         renderBlobs(nowMs);
@@ -405,15 +423,18 @@ function CrtPixelPortraitLens({
           stepTimer = window.setTimeout(runStepLoop, ASCII_STEP_INTERVAL_MS);
         }
       }
-      scheduleNextBurst(false);
+      scheduleNextBurst(false, maxBurstSpanMs);
     };
 
-    const scheduleNextBurst = (isInitial: boolean) => {
+    const scheduleNextBurst = (isInitial: boolean, minSpanMs = 0) => {
       if (scheduleTimer) window.clearTimeout(scheduleTimer);
       if (disposed || !isActive) return;
-      const delayMs = isInitial
+      const baseDelay = isInitial
         ? ASCII_FIRST_MIN_MS + Math.random() * ASCII_FIRST_JITTER_MS
         : ASCII_EVENT_MIN_MS + Math.random() * ASCII_EVENT_JITTER_MS;
+      const delayMs = isInitial
+        ? baseDelay
+        : Math.max(baseDelay, minSpanMs + ASCII_MIN_CLEAR_GAP_MS);
       scheduleTimer = window.setTimeout(() => {
         scheduleTimer = 0;
         spawnBurst();
