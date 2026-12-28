@@ -80,6 +80,7 @@ export interface CertificateItem {
   credentialUri: string | null;
   organization: string;
   weight: number;
+  featured?: boolean;
   createdAt: string | null;
   image: string | null;
 }
@@ -1016,6 +1017,8 @@ function parseSingleCertificate(
         ? item.order
         : 0;
 
+  const featured = item.featured === true;
+
   const createdAt = parseDateValue(
     item.createdAt ?? item.issuedAt ?? item.date ?? item.completedAt,
   );
@@ -1035,6 +1038,7 @@ function parseSingleCertificate(
     credentialUri,
     organization,
     weight,
+    featured,
     createdAt,
     image,
   };
@@ -1061,7 +1065,9 @@ function parseCertificateEntries(
   });
 
   parsed.sort((a, b) => {
-    if (a.weight !== b.weight) return b.weight - a.weight;
+    const featDiff = Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+    if (featDiff !== 0) return featDiff;
+    if (a.weight !== b.weight) return a.weight - b.weight;
     return a.title.localeCompare(b.title);
   });
 
