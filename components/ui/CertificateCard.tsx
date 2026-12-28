@@ -25,8 +25,8 @@ function formatCertificateDate(raw: string | null): string | null {
 
 /**
  * Print-press black-on-pink full-data certificate card displaying unclipped
- * certificate artwork, index/weight badge, issued date, title, organization,
- * full description, and optional credential verification link.
+ * certificate artwork, index badge, optional Featured indicator, issued date,
+ * title, organization, full description, and optional credential verification link.
  */
 export function CertificateCard({
   certificate,
@@ -71,18 +71,24 @@ export function CertificateCard({
             <span className="font-mono text-[length:var(--project-meta-size)] tabular-nums text-[var(--text-muted)]">
               {formattedIndex}
             </span>
-            <span className="border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[length:var(--project-meta-size)] tabular-nums text-[var(--accent-amber)]">
-              LV. {certificate.weight}
-            </span>
           </div>
 
-          {formattedDate && (
-            <time
-              dateTime={certificate.createdAt ?? undefined}
-              className="font-mono text-[length:var(--project-meta-size)] tabular-nums text-[var(--text-muted)]"
-            >
-              {formattedDate}
-            </time>
+          {(formattedDate || certificate.featured) && (
+            <div className="flex items-center gap-2.5">
+              {formattedDate && (
+                <time
+                  dateTime={certificate.createdAt ?? undefined}
+                  className="font-mono text-[length:var(--project-meta-size)] tabular-nums text-[var(--text-muted)]"
+                >
+                  {formattedDate}
+                </time>
+              )}
+              {certificate.featured && (
+                <span className="font-mono text-[length:var(--project-meta-size)] text-[var(--accent-amber)]">
+                  Featured
+                </span>
+              )}
+            </div>
           )}
         </div>
 

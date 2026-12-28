@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { CertificateItem } from "@/lib/about-core";
@@ -18,8 +18,8 @@ export interface CertificatesSectionProps {
 
 /**
  * Post-Projects Certificates showcase mounted on `/` over `<GridPulse />`,
- * featuring an interactive `SkillLabel` hover text-roll header that triggers
- * the 2-shutter transition into `/certificates`.
+ * displaying strictly `featured === true` certificates with an interactive
+ * `SkillLabel` hover text-roll header triggering the 2-shutter transition into `/certificates`.
  */
 export function CertificatesSection({
   certificates,
@@ -36,6 +36,11 @@ export function CertificatesSection({
   const [isInView, setIsInView] = useState(false);
   const [isBoundaryRevealed, setIsBoundaryRevealed] = useState(true);
   const { navigateWithShutter, isTransitioning } = useSideShutter();
+
+  const displayedCertificates = useMemo(
+    () => certificates.filter((certificate) => certificate.featured === true),
+    [certificates],
+  );
 
   useEffect(() => {
     const sectionEl = sectionRef.current;
@@ -218,7 +223,7 @@ export function CertificatesSection({
       exitTlRef.current?.cancel();
       exitTlRef.current = null;
     };
-  }, [isInView, isBoundaryRevealed, certificates, pathname]);
+  }, [isInView, isBoundaryRevealed, displayedCertificates, pathname]);
 
   const handleOpenAllCertificates = useCallback(() => {
     if (isExitingRef.current || isTransitioning) return;
@@ -280,9 +285,9 @@ export function CertificatesSection({
   }, [isTransitioning, navigateWithShutter]);
 
   const gridColumnsClass =
-    certificates.length <= 1
+    displayedCertificates.length <= 1
       ? "grid-cols-1 max-w-md md:max-w-lg"
-      : certificates.length === 2
+      : displayedCertificates.length === 2
         ? "grid-cols-1 md:grid-cols-2 max-w-5xl"
         : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3";
 
@@ -336,7 +341,7 @@ export function CertificatesSection({
           </SkillLabel>
         </div>
 
-        {certificates.length === 0 ? (
+        {displayedCertificates.length === 0 ? (
           <div
             data-certificate-card="true"
             data-grid-avoid
@@ -344,10 +349,21 @@ export function CertificatesSection({
             className="certificate-card max-w-xl"
           >
             <div aria-hidden="true" className="certificate-card-pink" />
-            <div className="certificate-card-fg">
+            <div className="certificate-card-fg gap-3">
               <p className="font-mono text-sm text-[var(--text-muted)]">
-                No public certificates configured in service.
+                {certificates.length > 0
+                  ? "No featured certificates selected."
+                  : "No public certificates configured in service."}
               </p>
+              {certificates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleOpenAllCertificates}
+                  className="self-start font-mono text-[length:var(--project-meta-size)] text-[var(--accent-pink)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)]"
+                >
+                  View all certificates →
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -358,7 +374,7 @@ export function CertificatesSection({
               gridColumnsClass,
             )}
           >
-            {certificates.map((certificate, idx) => (
+            {displayedCertificates.map((certificate, idx) => (
               <li key={certificate.id} className="flex">
                 <CertificateCard certificate={certificate} index={idx} />
               </li>
