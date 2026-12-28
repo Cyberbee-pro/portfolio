@@ -1545,6 +1545,21 @@ html:has([data-loader-runner]:not([data-done="true"])) body {
   border-color: var(--connect-status-err);
 }
 
+.connect-input:-webkit-autofill,
+.connect-input:-webkit-autofill:hover,
+.connect-input:-webkit-autofill:focus,
+.connect-input:autofill,
+.connect-input:autofill:hover,
+.connect-input:autofill:focus {
+  -webkit-text-fill-color: var(--text-primary);
+  caret-color: var(--text-primary);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 0 0 1000px var(--bg-canvas) inset;
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-canvas) inset;
+  border-color: var(--border-subtle);
+  transition: background-color 9999s ease-out 0s;
+}
+
 .connect-resume-preview {
   display: flex;
   align-items: center;
