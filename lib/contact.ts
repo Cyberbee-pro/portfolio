@@ -11,22 +11,19 @@ export interface ContactFieldErrors {
   message?: string;
 }
 
-export type ContactSubmitResult =
-  | { ok: true; id: string | null }
-  | {
-      ok: false;
-      status: number;
-      kind: "validation" | "rate_limit" | "network" | "server";
-      message: string;
-      fieldErrors?: ContactFieldErrors;
-    };
+export interface SocialEmailCandidate {
+  label: string;
+  url: string;
+  platform: string;
+  icon: string;
+}
 
 export const CONTACT_NAME_MAX = 120;
 export const CONTACT_EMAIL_MAX = 180;
 export const CONTACT_MESSAGE_MAX = 4000;
 
 /**
- * Mirrors backend email validation with bounded ASCII domain labels and rejects
+ * Mirrors strict email validation with bounded ASCII domain labels and rejects
  * invalid path/control characters such as `/` or whitespace.
  */
 export function isValidContactEmail(raw: string): boolean {
@@ -84,134 +81,51 @@ export function validateContactInput(input: ContactPayload): ContactFieldErrors 
   return errors;
 }
 
-function normalizeContactEndpoint(rawOrigin: string): string | null {
-  const trimmed = rawOrigin.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
-    }
-    const cleanPath = parsed.pathname.replace(/\/+$/, "");
-    if (cleanPath.endsWith("/api/v1/contact")) {
-      return parsed.toString();
-    }
-    if (cleanPath.endsWith("/api/v1")) {
-      parsed.pathname = `${cleanPath}/contact`;
-      return parsed.toString();
-    }
-    parsed.pathname = `${cleanPath}/api/v1/contact`;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
+function stripMailtoPrefixAndQuery(raw: string): string {
+  const trimmed = raw.trim().replace(/^mailto:/i, "");
+  const queryIndex = trimmed.indexOf("?");
+  return (queryIndex >= 0 ? trimmed.slice(0, queryIndex) : trimmed).trim();
 }
 
 /**
- * Posts `{ name, email, message, website }` to `${TRUTH_SOURCE}/api/v1/contact`.
- * Returns distinct error categories for validation (`400`), rate limiting (`429`),
- * server faults, and network/CORS failures.
+ * Resolves the recipient email address dynamically from the `email` entry in
+ * `GET /api/v1/config` socials (accepting `mailto:` URLs or bare emails).
+ * Strips `mailto:` and query parameters while preserving `+tag` sub-addresses.
  */
-export async function submitContactMessage(
-  truthSourceOrigin: string,
-  payload: ContactPayload,
-): Promise<ContactSubmitResult> {
-  const fieldErrors = validateContactInput(payload);
-  if (Object.keys(fieldErrors).length > 0) {
-    return {
-      ok: false,
-      status: 400,
-      kind: "validation",
-      message: "Check the highlighted fields and try again.",
-      fieldErrors,
-    };
+export function resolveRecipientEmail(
+  socials: ReadonlyArray<SocialEmailCandidate>,
+): string | null {
+  for (const social of socials) {
+    const url = typeof social.url === "string" ? social.url.trim() : "";
+    const hint = `${social.icon} ${social.platform} ${social.label}`.toLowerCase();
+    const isMailEntry =
+      /^mailto:/i.test(url) || hint.includes("email") || hint.includes("mail");
+    if (!isMailEntry || !url) continue;
+
+    const candidate = stripMailtoPrefixAndQuery(url);
+    if (isValidContactEmail(candidate)) {
+      return candidate;
+    }
   }
+  return null;
+}
 
-  const endpoint = normalizeContactEndpoint(truthSourceOrigin);
-  if (!endpoint) {
-    return {
-      ok: false,
-      status: 0,
-      kind: "network",
-      message: "Contact endpoint is not configured.",
-    };
-  }
+/**
+ * Builds a `mailto:` href using `encodeURIComponent` so spaces encode strictly
+ * as `%20` (never literal `+` in desktop mail apps) while preserving `+` tags
+ * inside the recipient address.
+ */
+export function buildMailtoHref(
+  recipient: string,
+  payload: Pick<ContactPayload, "name" | "email" | "message">,
+): string {
+  const cleanRecipient = stripMailtoPrefixAndQuery(recipient);
+  const cleanName = payload.name.trim();
+  const cleanEmail = payload.email.trim();
+  const cleanMessage = payload.message.trim();
 
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        name: payload.name.trim(),
-        email: payload.email.trim(),
-        message: payload.message.trim(),
-        website: typeof payload.website === "string" ? payload.website : "",
-      }),
-    });
+  const subject = `Portfolio inquiry from ${cleanName}`;
+  const body = `${cleanMessage}\n\n—\nFrom: ${cleanName} <${cleanEmail}>`;
 
-    let body: Record<string, unknown> | null = null;
-    try {
-      body = (await response.json()) as Record<string, unknown>;
-    } catch {
-      body = null;
-    }
-
-    if (response.ok) {
-      const rawId =
-        body && typeof body.id === "string"
-          ? body.id
-          : body &&
-              typeof body.data === "object" &&
-              body.data !== null &&
-              typeof (body.data as Record<string, unknown>).id === "string"
-            ? ((body.data as Record<string, unknown>).id as string)
-            : null;
-      return { ok: true, id: rawId };
-    }
-
-    const serverMsg =
-      body && typeof body.message === "string" && body.message.trim().length > 0
-        ? body.message.trim()
-        : null;
-
-    if (response.status === 400) {
-      return {
-        ok: false,
-        status: 400,
-        kind: "validation",
-        message:
-          serverMsg ?? "Some fields are invalid. Check your input and try again.",
-      };
-    }
-
-    if (response.status === 429) {
-      return {
-        ok: false,
-        status: 429,
-        kind: "rate_limit",
-        message:
-          serverMsg ??
-          "Rate limit reached (5 messages per 15 minutes). Please try again later.",
-      };
-    }
-
-    return {
-      ok: false,
-      status: response.status,
-      kind: "server",
-      message:
-        serverMsg ?? "Could not send your message right now. Please try again.",
-    };
-  } catch {
-    return {
-      ok: false,
-      status: 0,
-      kind: "network",
-      message:
-        "Network error reaching the contact service. Check your connection and try again.",
-    };
-  }
+  return `mailto:${cleanRecipient}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

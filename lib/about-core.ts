@@ -1204,8 +1204,7 @@ function parsePublicResume(
 }
 
 /**
- * Exposes the validated http/https origin of TRUTH_SOURCE on the server so
- * client forms can POST directly to `${origin}/api/v1/contact`.
+ * Exposes the validated http/https origin of TRUTH_SOURCE on the server.
  */
 export function getPublicTruthSourceOrigin(): string {
   if (typeof window !== "undefined") {

@@ -1,13 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { InstagramLogoIcon } from "@phosphor-icons/react";
 import { createTimeline, cubicBezier, type Timeline } from "animejs";
 import type { PublicResumeMeta, PublicSocialLink } from "@/lib/about-core";
 import {
   CONTACT_EMAIL_MAX,
   CONTACT_MESSAGE_MAX,
   CONTACT_NAME_MAX,
-  submitContactMessage,
+  buildMailtoHref,
+  resolveRecipientEmail,
+  validateContactInput,
   type ContactFieldErrors,
 } from "@/lib/contact";
 import { AccentLinkButton } from "@/components/ui/AccentLinkButton";
@@ -26,7 +36,7 @@ import { cn } from "@/lib/utils";
 export interface ConnectFooterSectionProps {
   socials: PublicSocialLink[];
   resume: PublicResumeMeta;
-  truthSourceOrigin: string;
+  truthSourceOrigin?: string;
   copyrightYear: number;
   className?: string;
 }
@@ -130,6 +140,16 @@ function renderSocialIcon(social: PublicSocialLink) {
   if (hint.includes("twitter") || hint.includes("tweeter") || hint === "x") {
     return <TwitterIcon size={16} aria-hidden="true" className="shrink-0" />;
   }
+  if (hint.includes("instagram") || hint.includes("insta")) {
+    return (
+      <InstagramLogoIcon
+        size={16}
+        weight="regular"
+        aria-hidden="true"
+        className="shrink-0"
+      />
+    );
+  }
   if (
     social.url.toLowerCase().startsWith("mailto:") ||
     hint.includes("mail") ||
@@ -147,7 +167,6 @@ function renderSocialIcon(social: PublicSocialLink) {
 export function ConnectFooterSection({
   socials,
   resume,
-  truthSourceOrigin,
   copyrightYear,
   className,
 }: ConnectFooterSectionProps) {
@@ -158,16 +177,21 @@ export function ConnectFooterSection({
   const [isInView, setIsInView] = useState(false);
   const [isBoundaryRevealed, setIsBoundaryRevealed] = useState(true);
 
+  const recipientEmail = useMemo(
+    () => resolveRecipientEmail(socials),
+    [socials],
+  );
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [website, setWebsite] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<ContactFieldErrors>({});
   const [feedback, setFeedback] = useState<{
     kind: "success" | "error";
     text: string;
+    mailtoHref?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -361,41 +385,55 @@ export function ConnectFooterSection({
     jumpToStageInstant(target);
   }, []);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
-
-    setSubmitting(true);
     setFeedback(null);
     setFieldErrors({});
 
-    const result = await submitContactMessage(truthSourceOrigin, {
+    // Honeypot guard
+    if (website.trim().length > 0) {
+      return;
+    }
+
+    if (!recipientEmail) {
+      setFeedback({
+        kind: "error",
+        text: "No contact email is configured.",
+      });
+      return;
+    }
+
+    const errors = validateContactInput({
       name,
       email,
       message,
       website,
     });
-
-    setSubmitting(false);
-
-    if (result.ok) {
-      setName("");
-      setEmail("");
-      setMessage("");
-      setWebsite("");
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
       setFeedback({
-        kind: "success",
-        text: "Message sent. I will get back to you soon.",
+        kind: "error",
+        text: "Check the highlighted fields and try again.",
       });
       return;
     }
 
-    if (result.fieldErrors) {
-      setFieldErrors(result.fieldErrors);
-    }
+    const mailtoHref = buildMailtoHref(recipientEmail, {
+      name,
+      email,
+      message,
+    });
+    const anchor = document.createElement("a");
+    anchor.href = mailtoHref;
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
     setFeedback({
-      kind: "error",
-      text: result.message,
+      kind: "success",
+      text: "Opening your mail app…",
+      mailtoHref,
     });
   };
 
@@ -709,6 +747,15 @@ export function ConnectFooterSection({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div className="min-h-5 flex-1">
+                    {!recipientEmail && !feedback && (
+                      <p
+                        role="alert"
+                        data-contact-feedback="error"
+                        className="font-mono text-xs text-[var(--connect-status-err)]"
+                      >
+                        No contact email is configured.
+                      </p>
+                    )}
                     {feedback && (
                       <p
                         role={feedback.kind === "error" ? "alert" : "status"}
@@ -720,18 +767,30 @@ export function ConnectFooterSection({
                             : "text-[var(--connect-status-err)]",
                         )}
                       >
-                        {feedback.text}
+                        <span>{feedback.text}</span>
+                        {feedback.mailtoHref && (
+                          <>
+                            {" "}
+                            <a
+                              href={feedback.mailtoHref}
+                              data-contact-mailto-link
+                              className="underline decoration-[var(--accent-pink)] underline-offset-4 transition-colors hover:text-[var(--text-primary)]"
+                            >
+                              Open mail link
+                            </a>
+                          </>
+                        )}
                       </p>
                     )}
                   </div>
 
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={!recipientEmail}
                     data-contact-submit
-                    className="inline-flex min-h-10 cursor-pointer items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-5 py-2 font-mono text-xs font-medium leading-none text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)] disabled:cursor-wait disabled:opacity-60"
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-2 border border-[var(--accent-pink)] bg-[var(--accent-pink)] px-5 py-2 font-mono text-xs font-medium leading-none text-[var(--bg-canvas)] transition-opacity duration-150 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-pink)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <span>{submitting ? "Sending..." : "Send Message"}</span>
+                    <span>Send Mail</span>
                     <span aria-hidden="true" className="leading-none">
                       ↗
                     </span>
